@@ -55,6 +55,12 @@ data class LibraryUiState(
 ) {
     val isSelectionMode: Boolean
         get() = selectedPackageNames.isNotEmpty()
+
+    val selectedStorageBytes: Long
+        get() = installedGames
+            .asSequence()
+            .filter { it.packageName in selectedPackageNames }
+            .sumOf { it.installedSizeBytes }
 }
 
 sealed interface LibraryUiEvent {
@@ -72,6 +78,7 @@ sealed interface LibraryUiEvent {
     data class InstallUpdateTask(val task: DownloadTaskEntity) : LibraryUiEvent
     data object ConfirmExternalUpdate : LibraryUiEvent
     data object DismissExternalUpdate : LibraryUiEvent
+    data class ReportUninstallBatchResult(val packagesWithBytes: Map<String, Long>) : LibraryUiEvent
     data object ClearSnackbar : LibraryUiEvent
 }
 
@@ -231,7 +238,34 @@ class LibraryViewModel @Inject constructor(
             LibraryUiEvent.DismissExternalUpdate -> {
                 _uiState.update { it.copy(pendingExternalUpdate = null) }
             }
+            is LibraryUiEvent.ReportUninstallBatchResult -> {
+                reportUninstallBatchResult(event.packagesWithBytes)
+            }
             LibraryUiEvent.ClearSnackbar -> _uiState.update { it.copy(snackbarMessage = null) }
+        }
+    }
+
+    private fun reportUninstallBatchResult(packagesWithBytes: Map<String, Long>) {
+        if (packagesWithBytes.isEmpty()) return
+        viewModelScope.launch {
+            libraryRepository.syncInstalledGames()
+            var uninstalledCount = 0
+            var freedBytes = 0L
+            for ((pkg, bytes) in packagesWithBytes) {
+                if (!libraryRepository.isPackageInstalled(pkg)) {
+                    uninstalledCount++
+                    freedBytes += bytes
+                }
+            }
+            if (uninstalledCount > 0) {
+                val gameLabel = if (uninstalledCount == 1) "1 game" else "$uninstalledCount games"
+                val message = if (freedBytes > 0L) {
+                    "Uninstalled $gameLabel · Freed ${formatStorageSize(freedBytes)}"
+                } else {
+                    "Uninstalled $gameLabel"
+                }
+                _uiState.update { it.copy(snackbarMessage = message) }
+            }
         }
     }
 

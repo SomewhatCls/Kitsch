@@ -17,8 +17,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -63,11 +65,12 @@ class LibraryRepository @Inject constructor(
                         uploadId = entity.uploadId,
                         buildId = entity.buildId,
                         channelName = entity.channelName,
-                        installedVersion = entity.installedVersion
+                        installedVersion = entity.installedVersion,
+                        installedSizeBytes = getInstalledPackageSizeBytes(entity.packageName)
                     )
                 }
             }
-        }
+        }.flowOn(Dispatchers.IO)
     }
 
     suspend fun syncInstalledGames() = withContext(Dispatchers.IO) {
@@ -254,6 +257,18 @@ class LibraryRepository @Inject constructor(
         } catch (_: PackageManager.NameNotFoundException) {
             false
         }
+    }
+
+    fun getInstalledPackageSizeBytes(packageName: String): Long {
+        return runCatching {
+            val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
+            val apkPaths = LinkedHashSet<String>()
+            appInfo.publicSourceDir?.takeIf { it.isNotBlank() }?.let { apkPaths.add(it) }
+            appInfo.sourceDir?.takeIf { it.isNotBlank() }?.let { apkPaths.add(it) }
+            appInfo.splitPublicSourceDirs?.forEach { if (it.isNotBlank()) apkPaths.add(it) }
+            appInfo.splitSourceDirs?.forEach { if (it.isNotBlank()) apkPaths.add(it) }
+            apkPaths.sumOf { path -> File(path).takeIf { it.exists() }?.length() ?: 0L }
+        }.getOrDefault(0L)
     }
 
     private fun extractWharfTarget(gameUrl: String): String? {

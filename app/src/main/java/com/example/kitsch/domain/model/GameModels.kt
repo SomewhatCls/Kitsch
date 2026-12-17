@@ -177,5 +177,6 @@ data class InstalledGameItem(
     val buildId: Long?,
     val channelName: String?,
     val installedVersion: String?,
+    val installedSizeBytes: Long = 0L,
     val hasUpdate: Boolean = false
 )

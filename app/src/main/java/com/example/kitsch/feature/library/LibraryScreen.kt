@@ -59,7 +59,6 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -173,18 +172,31 @@ fun LibraryScreen(
     }
 
     var uninstallQueue by remember { mutableStateOf<List<String>>(emptyList()) }
+    var uninstallBatchSizes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     val uninstallLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         viewModel.onEvent(LibraryUiEvent.SyncInstalled)
-        uninstallQueue = uninstallQueue.drop(1)
+        val remaining = uninstallQueue.drop(1)
+        uninstallQueue = remaining
+        if (remaining.isEmpty() && uninstallBatchSizes.isNotEmpty()) {
+            val completedBatch = uninstallBatchSizes
+            uninstallBatchSizes = emptyMap()
+            viewModel.onEvent(LibraryUiEvent.ReportUninstallBatchResult(completedBatch))
+        }
     }
 
     LaunchedEffect(uninstallQueue) {
         val nextPackage = uninstallQueue.firstOrNull() ?: return@LaunchedEffect
         val intent = Intent(Intent.ACTION_DELETE, "package:$nextPackage".toUri())
         runCatching { uninstallLauncher.launch(intent) }.onFailure {
-            uninstallQueue = uninstallQueue.drop(1)
+            val remaining = uninstallQueue.drop(1)
+            uninstallQueue = remaining
+            if (remaining.isEmpty() && uninstallBatchSizes.isNotEmpty()) {
+                val completedBatch = uninstallBatchSizes
+                uninstallBatchSizes = emptyMap()
+                viewModel.onEvent(LibraryUiEvent.ReportUninstallBatchResult(completedBatch))
+            }
         }
     }
 
@@ -228,42 +240,73 @@ fun LibraryScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            AnimatedVisibility(
-                visible = !uiState.isSelectionMode &&
-                    uiState.selectedCollection == null &&
+            val showFab = uiState.isSelectionMode || (
+                uiState.selectedCollection == null &&
                     uiState.selectedTab == LibraryTab.INSTALLED &&
-                    uiState.installedGames.isNotEmpty(),
+                    uiState.installedGames.isNotEmpty()
+                )
+            AnimatedVisibility(
+                visible = showFab,
                 enter = scaleIn() + fadeIn(),
                 exit = scaleOut() + fadeOut()
             ) {
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        if (pendingUpdateCount > 0) {
-                            viewModel.onEvent(LibraryUiEvent.UpdateAll)
-                        } else {
-                            viewModel.onEvent(LibraryUiEvent.CheckUpdates)
-                        }
-                    },
-                    icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
-                    text = {
-                        Text(
-                            if (pendingUpdateCount > 1) {
-                                "Update all ($pendingUpdateCount)"
-                            } else if (pendingUpdateCount == 1) {
-                                "Update (1)"
-                            } else {
-                                "Check updates"
-                            }
-                        )
+                if (uiState.isSelectionMode) {
+                    val count = uiState.selectedPackageNames.size
+                    val bytes = uiState.selectedStorageBytes
+                    val label = if (bytes > 0L) {
+                        "Uninstall ($count) · ${formatStorageSize(bytes)}"
+                    } else {
+                        "Uninstall ($count)"
                     }
-                )
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            val selectedGames = uiState.installedGames.filter {
+                                it.packageName in uiState.selectedPackageNames
+                            }
+                            viewModel.onEvent(LibraryUiEvent.ClearSelection)
+                            if (selectedGames.isNotEmpty()) {
+                                uninstallBatchSizes = selectedGames.associate {
+                                    it.packageName to it.installedSizeBytes
+                                }
+                                uninstallQueue = selectedGames.map { it.packageName }
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        icon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+                        text = { Text(label) }
+                    )
+                } else {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            if (pendingUpdateCount > 0) {
+                                viewModel.onEvent(LibraryUiEvent.UpdateAll)
+                            } else {
+                                viewModel.onEvent(LibraryUiEvent.CheckUpdates)
+                            }
+                        },
+                        icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+                        text = {
+                            Text(
+                                if (pendingUpdateCount > 1) {
+                                    "Update all ($pendingUpdateCount)"
+                                } else if (pendingUpdateCount == 1) {
+                                    "Update (1)"
+                                } else {
+                                    "Check updates"
+                                }
+                            )
+                        }
+                    )
+                }
             }
         },
         topBar = {
-            val collectionSubtitle = if (!uiState.isSelectionMode) {
-                uiState.selectedCollection?.let { "${it.gamesCount} games" }
-            } else {
-                null
+            val topBarSubtitle = when {
+                uiState.isSelectionMode && uiState.selectedStorageBytes > 0L ->
+                    "Frees ${formatStorageSize(uiState.selectedStorageBytes)}"
+                !uiState.isSelectionMode -> uiState.selectedCollection?.let { "${it.gamesCount} games" }
+                else -> null
             }
             val titleText = when {
                 uiState.isSelectionMode -> "${uiState.selectedPackageNames.size} selected"
@@ -289,28 +332,19 @@ fun LibraryScreen(
             }
             SmoothCollapsingTopAppBar(
                 title = titleText,
-                subtitle = collectionSubtitle,
+                subtitle = topBarSubtitle,
                 navigationIcon = navIcon,
                 actions = {
                     if (uiState.isSelectionMode) {
-                        IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.SelectAllInstalled) }) {
-                            Icon(Icons.Default.SelectAll, contentDescription = "Select all")
-                        }
-                        FilledTonalIconButton(
-                            onClick = {
-                                val targets = uiState.selectedPackageNames.toList()
-                                viewModel.onEvent(LibraryUiEvent.ClearSelection)
-                                if (targets.isNotEmpty()) {
-                                    uninstallQueue = targets
-                                }
-                            },
-                            modifier = Modifier.padding(end = 8.dp)
+                        IconButton(
+                            onClick = { viewModel.onEvent(LibraryUiEvent.SelectAllInstalled) },
+                            modifier = Modifier.padding(end = 4.dp)
                         ) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Uninstall selected")
+                            Icon(Icons.Default.SelectAll, contentDescription = "Select all")
                         }
                     }
                 },
-                collapsedEndPadding = if (uiState.isSelectionMode) 104.dp else 16.dp,
+                collapsedEndPadding = if (uiState.isSelectionMode) 56.dp else 16.dp,
                 scrollBehavior = scrollBehavior
             )
         }
@@ -879,4 +913,13 @@ private fun InstalledGamesList(
 private fun formatLibraryMb(bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
     return "${"%.1f".format(mb)} MB"
+}
+
+internal fun formatStorageSize(bytes: Long): String {
+    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+    if (gb >= 1.0) return String.format(java.util.Locale.US, "%.2f GB", gb)
+    val mb = bytes / (1024.0 * 1024.0)
+    if (mb >= 1.0) return String.format(java.util.Locale.US, "%.1f MB", mb)
+    val kb = (bytes / 1024.0).coerceAtLeast(1.0)
+    return String.format(java.util.Locale.US, "%.0f KB", kb)
 }
