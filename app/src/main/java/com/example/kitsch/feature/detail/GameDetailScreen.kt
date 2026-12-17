@@ -398,6 +398,30 @@ fun GameDetailScreen(
                                             }
                                         }
                                     }
+                                    uiState.downloadSizeBytes?.let { bytes ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            shape = CircleShape,
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Download,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = formatFileSize(bytes),
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                            }
+                                        }
+                                    }
                                     detail.genre?.let { genre ->
                                         Surface(
                                             color = MaterialTheme.colorScheme.surface,
@@ -431,30 +455,6 @@ fun GameDetailScreen(
                                             ) {
                                                 Text(
                                                     text = status,
-                                                    style = MaterialTheme.typography.labelLarge
-                                                )
-                                            }
-                                        }
-                                    }
-                                    uiState.downloadSizeBytes?.let { bytes ->
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            shape = CircleShape,
-                                            modifier = Modifier.height(32.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Download,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Text(
-                                                    text = formatFileSize(bytes),
                                                     style = MaterialTheme.typography.labelLarge
                                                 )
                                             }
