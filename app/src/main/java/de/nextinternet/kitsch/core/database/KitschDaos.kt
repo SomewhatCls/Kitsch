@@ -1,0 +1,102 @@
+package de.nextinternet.kitsch.core.database
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface GameDetailDao {
+    @Query("SELECT * FROM game_details WHERE url = :url LIMIT 1")
+    suspend fun getByUrl(url: String): GameDetailEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: GameDetailEntity)
+
+    @Query("DELETE FROM game_details WHERE fetchedAtMillis < :cutoffMillis")
+    suspend fun deleteOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM game_details")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface InstalledGameDao {
+    @Query("SELECT * FROM installed_games ORDER BY installedAtMillis DESC")
+    fun observeAll(): Flow<List<InstalledGameEntity>>
+
+    @Query("SELECT * FROM installed_games ORDER BY installedAtMillis DESC")
+    suspend fun getAll(): List<InstalledGameEntity>
+
+    @Query("SELECT * FROM installed_games WHERE gameId = :gameId LIMIT 1")
+    suspend fun getByGameId(gameId: Long): InstalledGameEntity?
+
+    @Query("SELECT * FROM installed_games WHERE gameUrl = :gameUrl LIMIT 1")
+    suspend fun getByGameUrl(gameUrl: String): InstalledGameEntity?
+
+    @Query("SELECT * FROM installed_games WHERE packageName = :packageName LIMIT 1")
+    suspend fun getByPackageName(packageName: String): InstalledGameEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: InstalledGameEntity)
+
+    @Query("DELETE FROM installed_games WHERE gameId = :gameId")
+    suspend fun deleteByGameId(gameId: Long)
+}
+
+@Dao
+interface DownloadTaskDao {
+    @Query(
+        "SELECT * FROM download_tasks " +
+            "ORDER BY CASE WHEN status IN ('QUEUED', 'RESOLVING', 'DOWNLOADING', 'UNPACKING', 'INSTALLING') THEN 0 ELSE 1 END ASC, " +
+            "rowid DESC"
+    )
+    fun observeAll(): Flow<List<DownloadTaskEntity>>
+
+    @Query("SELECT * FROM download_tasks WHERE gameId = :gameId ORDER BY rowid DESC LIMIT 1")
+    fun observeLatestByGameId(gameId: Long): Flow<DownloadTaskEntity?>
+
+    @Query("SELECT * FROM download_tasks WHERE workId = :workId LIMIT 1")
+    suspend fun getByWorkId(workId: String): DownloadTaskEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: DownloadTaskEntity)
+
+    @Query(
+        "UPDATE download_tasks SET status = :status, bytesDownloaded = :bytesDownloaded, " +
+            "totalBytes = :totalBytes, updatedAtMillis = :updatedAtMillis WHERE workId = :workId"
+    )
+    suspend fun updateProgress(
+        workId: String,
+        status: String,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        "UPDATE download_tasks SET status = :status, apkFilePath = :apkFilePath, " +
+            "errorMessage = :errorMessage, updatedAtMillis = :updatedAtMillis WHERE workId = :workId"
+    )
+    suspend fun updateResult(
+        workId: String,
+        status: String,
+        apkFilePath: String?,
+        errorMessage: String?,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        "UPDATE download_tasks SET status = 'INSTALLED', apkFilePath = :apkFilePathAfter, " +
+            "updatedAtMillis = :updatedAtMillis WHERE apkFilePath = :apkFilePath"
+    )
+    suspend fun markInstalledByApkPath(
+        apkFilePath: String,
+        apkFilePathAfter: String?,
+        updatedAtMillis: Long
+    )
+
+    @Query("DELETE FROM download_tasks WHERE workId = :workId")
+    suspend fun deleteByWorkId(workId: String)
+}

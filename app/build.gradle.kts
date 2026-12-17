@@ -22,7 +22,7 @@ val itchOAuthClientId: String = (
     ).trim().replace("\"", "\\\"")
 
 android {
-    namespace = "com.example.kitsch"
+    namespace = "de.nextinternet.kitsch"
     compileSdk {
         version = release(37) {
             minorApiLevel = 1
