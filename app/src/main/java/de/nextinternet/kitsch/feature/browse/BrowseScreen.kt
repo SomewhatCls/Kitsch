@@ -90,7 +90,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.input.ImeAction
@@ -124,6 +127,14 @@ fun BrowseScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchFieldState = rememberTextFieldState(initialText = uiState.searchQuery)
     val searchBarState = rememberSearchBarState()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val orientation = LocalConfiguration.current.orientation
+
+    LaunchedEffect(orientation) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
     val pullToRefreshState = rememberPullToRefreshState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val coroutineScope = rememberCoroutineScope()
@@ -294,7 +305,11 @@ fun BrowseScreen(
                 SearchBarDefaults.InputField(
                     textFieldState = searchFieldState,
                     searchBarState = searchBarState,
-                    onSearch = { viewModel.onEvent(BrowseUiEvent.SearchQueryChanged(it)) },
+                    onSearch = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        viewModel.onEvent(BrowseUiEvent.SearchQueryChanged(it))
+                    },
                     placeholder = { Text("Search games...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
@@ -339,6 +354,8 @@ fun BrowseScreen(
                         checked = uiState.selectedSort == sort && isCategoryMode,
                         onCheckedChange = { checked ->
                             if (checked) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
                                 searchFieldState.clearText()
                                 viewModel.onEvent(BrowseUiEvent.SelectSort(sort))
                                 coroutineScope.launch {
