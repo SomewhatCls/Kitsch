@@ -83,8 +83,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,6 +111,7 @@ import de.nextinternet.kitsch.domain.model.BrowseSort
 import de.nextinternet.kitsch.domain.model.GameSummary
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -195,11 +198,16 @@ fun BrowseScreen(
         coroutineScope.launch { filteredGridState.scrollToItem(0) }
     }
 
+    var pendingProgrammaticPage by remember { mutableStateOf<Int?>(null) }
+
     LaunchedEffect(pagerState, isCategoryMode) {
         if (!isCategoryMode) return@LaunchedEffect
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
+            .drop(1)
             .collectLatest { page ->
+                val pending = pendingProgrammaticPage
+                if (pending != null && pending != page) return@collectLatest
                 val targetSort = sorts[page]
                 if (uiState.selectedSort != targetSort) {
                     viewModel.onEvent(BrowseUiEvent.SelectSort(targetSort))
@@ -226,9 +234,22 @@ fun BrowseScreen(
     LaunchedEffect(uiState.selectedSort, isCategoryMode) {
         if (isCategoryMode) {
             val targetPage = sorts.indexOf(uiState.selectedSort)
-            if (targetPage >= 0 && pagerState.currentPage != targetPage) {
-                pagerState.animateScrollToPage(targetPage)
+            if (targetPage >= 0 &&
+                (pagerState.currentPage != targetPage || pagerState.currentPageOffsetFraction != 0f)
+            ) {
+                pendingProgrammaticPage = targetPage
+                try {
+                    pagerState.animateScrollToPage(targetPage)
+                } finally {
+                    if (pendingProgrammaticPage == targetPage) {
+                        pendingProgrammaticPage = null
+                    }
+                }
+            } else {
+                pendingProgrammaticPage = null
             }
+        } else {
+            pendingProgrammaticPage = null
         }
     }
 
@@ -236,10 +257,12 @@ fun BrowseScreen(
         if (resetToDefault) {
             onConsumeReset()
             searchFieldState.clearText()
+            pendingProgrammaticPage = 0
             viewModel.onEvent(BrowseUiEvent.ResetToDefault)
-            if (pagerState.currentPage != 0) {
+            if (pagerState.currentPage != 0 || pagerState.currentPageOffsetFraction != 0f) {
                 pagerState.animateScrollToPage(0)
             }
+            pendingProgrammaticPage = null
             scrollToTopSmooth(popularGridState)
         }
     }
@@ -359,6 +382,7 @@ fun BrowseScreen(
                                 focusManager.clearFocus()
                                 keyboardController?.hide()
                                 searchFieldState.clearText()
+                                pendingProgrammaticPage = index
                                 viewModel.onEvent(BrowseUiEvent.SelectSort(sort))
                             }
                         },
