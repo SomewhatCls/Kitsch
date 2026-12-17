@@ -4,6 +4,12 @@ import android.app.Activity
 import android.content.Intent
 import android.provider.Settings
 import androidx.core.net.toUri
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -277,6 +283,26 @@ fun KitschApp(
                     rememberViewModelStoreNavEntryDecorator()
                 ),
                 sceneStrategies = listOf(listDetailStrategy),
+                transitionSpec = {
+                    val isDetailTransition =
+                        targetState.entries.lastOrNull()?.contentKey is KitschNavKey.Detail ||
+                            initialState.entries.lastOrNull()?.contentKey is KitschNavKey.Detail
+                    if (isDetailTransition) {
+                        fadeIn(tween(120)) togetherWith fadeOut(tween(80))
+                    } else {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    }
+                },
+                popTransitionSpec = {
+                    val isDetailTransition =
+                        targetState.entries.lastOrNull()?.contentKey is KitschNavKey.Detail ||
+                            initialState.entries.lastOrNull()?.contentKey is KitschNavKey.Detail
+                    if (isDetailTransition) {
+                        fadeIn(tween(120)) togetherWith fadeOut(tween(80))
+                    } else {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    }
+                },
                 entryProvider = entryProvider {
                     entry<KitschNavKey.Browse>(
                         metadata = ListDetailSceneStrategy.listPane(
