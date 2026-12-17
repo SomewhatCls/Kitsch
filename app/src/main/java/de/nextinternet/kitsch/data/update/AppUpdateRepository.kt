@@ -6,6 +6,7 @@ import de.nextinternet.kitsch.core.installer.ApkInstaller
 import de.nextinternet.kitsch.core.installer.InstallEventBus
 import de.nextinternet.kitsch.core.installer.InstallOutcome
 import de.nextinternet.kitsch.core.installer.InstallResultReceiver
+import de.nextinternet.kitsch.data.settings.UserPreferences
 import de.nextinternet.kitsch.data.settings.UserPreferencesStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -51,14 +52,37 @@ sealed interface AppUpdateState {
 }
 
 @Singleton
-class AppUpdateRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
+class AppUpdateRepository internal constructor(
+    private val cacheDirProvider: () -> File,
     private val okHttpClient: OkHttpClient,
     private val json: Json,
-    private val apkInstaller: ApkInstaller,
+    private val canRequestPackageInstallsProvider: () -> Boolean,
+    private val installSelfUpdate: suspend (String) -> Result<Unit>,
     private val installEventBus: InstallEventBus,
-    private val userPreferencesStore: UserPreferencesStore
+    private val currentPreferencesProvider: suspend () -> UserPreferences,
+    private val setSkippedVersion: suspend (String?) -> Unit,
+    private val apiBaseUrl: String = GITHUB_API_BASE_URL,
+    private val githubRepo: String = BuildConfig.GITHUB_REPO,
+    private val currentVersionProvider: () -> String = { BuildConfig.VERSION_NAME }
 ) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        okHttpClient: OkHttpClient,
+        json: Json,
+        apkInstaller: ApkInstaller,
+        installEventBus: InstallEventBus,
+        userPreferencesStore: UserPreferencesStore
+    ) : this(
+        cacheDirProvider = { context.cacheDir },
+        okHttpClient = okHttpClient,
+        json = json,
+        canRequestPackageInstallsProvider = { apkInstaller.canRequestPackageInstalls() },
+        installSelfUpdate = { path -> apkInstaller.installSelfUpdateApk(path) },
+        installEventBus = installEventBus,
+        currentPreferencesProvider = { userPreferencesStore.currentPreferences() },
+        setSkippedVersion = { version -> userPreferencesStore.setSkippedAppUpdateVersion(version) }
+    )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val state: StateFlow<AppUpdateState> = _state.asStateFlow()
@@ -84,15 +108,15 @@ class AppUpdateRepository @Inject constructor(
         }
     }
 
-    fun currentVersionName(): String = BuildConfig.VERSION_NAME
+    fun currentVersionName(): String = currentVersionProvider()
 
-    fun canRequestPackageInstalls(): Boolean = apkInstaller.canRequestPackageInstalls()
+    fun canRequestPackageInstalls(): Boolean = canRequestPackageInstallsProvider()
 
     fun checkForUpdatesOnStartupIfEnabled() {
         if (hasCheckedOnStartup) return
         hasCheckedOnStartup = true
         scope.launch {
-            val prefs = runCatching { userPreferencesStore.currentPreferences() }.getOrNull() ?: return@launch
+            val prefs = runCatching { currentPreferencesProvider() }.getOrNull() ?: return@launch
             if (!prefs.checkForAppUpdatesOnStartup) return@launch
             checkForUpdatesInternal(manual = false, skippedVersion = prefs.skippedAppUpdateVersion)
         }
@@ -118,7 +142,7 @@ class AppUpdateRepository @Inject constructor(
         val release = currentReleaseOrNull() ?: return
         _showUpdateDialog.value = false
         scope.launch {
-            userPreferencesStore.setSkippedAppUpdateVersion(release.versionTag)
+            setSkippedVersion(release.versionTag)
         }
     }
 
@@ -150,7 +174,7 @@ class AppUpdateRepository @Inject constructor(
                     totalBytes = release.apkSizeBytes
                 )
 
-                val updatesDir = File(context.cacheDir, "app_updates").apply { mkdirs() }
+                val updatesDir = File(cacheDirProvider(), "app_updates").apply { mkdirs() }
                 // Clean up older update APKs
                 updatesDir.listFiles()?.forEach { file ->
                     if (file.name != targetFile.name) {
@@ -234,13 +258,13 @@ class AppUpdateRepository @Inject constructor(
     }
 
     private fun installApkFile(release: AppReleaseInfo, apkFile: File) {
-        if (!apkInstaller.canRequestPackageInstalls()) {
+        if (!canRequestPackageInstallsProvider()) {
             _state.value = AppUpdateState.ReadyToInstall(release = release, apkPath = apkFile.absolutePath)
             return
         }
         scope.launch {
             _state.value = AppUpdateState.Installing(release)
-            apkInstaller.installSelfUpdateApk(apkFile.absolutePath)
+            installSelfUpdate(apkFile.absolutePath)
                 .onFailure { error ->
                     _state.value = AppUpdateState.Error(
                         message = error.message ?: "Unable to install update.",
@@ -264,7 +288,7 @@ class AppUpdateRepository @Inject constructor(
 
         val result = fetchLatestRelease()
         result.onSuccess { release ->
-            val currentVersion = BuildConfig.VERSION_NAME
+            val currentVersion = currentVersionProvider()
             if (release != null && AppVersionComparator.isNewerVersion(release.normalizedVersion, currentVersion)) {
                 val cachedApk = targetApkFile(release)
                 _state.value = if (cachedApk.exists() && cachedApk.length() > 0L &&
@@ -291,7 +315,7 @@ class AppUpdateRepository @Inject constructor(
 
     private suspend fun fetchLatestRelease(): Result<AppReleaseInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val url = "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest"
+            val url = "${apiBaseUrl.trimEnd('/')}/repos/$githubRepo/releases/latest"
             val request = Request.Builder()
                 .url(url)
                 .header("Accept", "application/vnd.github+json")
@@ -318,7 +342,7 @@ class AppUpdateRepository @Inject constructor(
 
     private fun targetApkFile(release: AppReleaseInfo): File {
         val safeVersion = release.normalizedVersion.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val dir = File(context.cacheDir, "app_updates")
+        val dir = File(cacheDirProvider(), "app_updates")
         return File(dir, "kitsch-$safeVersion.apk")
     }
 
@@ -329,5 +353,9 @@ class AppUpdateRepository @Inject constructor(
         is AppUpdateState.Installing -> s.release
         is AppUpdateState.Error -> s.release
         else -> null
+    }
+
+    companion object {
+        private const val GITHUB_API_BASE_URL = "https://api.github.com"
     }
 }
