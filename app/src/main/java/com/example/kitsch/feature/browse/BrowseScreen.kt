@@ -103,8 +103,10 @@ import com.example.kitsch.core.designsystem.SmoothCollapsingTopAppBar
 import com.example.kitsch.domain.model.AndroidTag
 import com.example.kitsch.domain.model.BrowseSort
 import com.example.kitsch.domain.model.GameSummary
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -184,19 +186,22 @@ fun BrowseScreen(
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
-            .collect { page ->
+            .collectLatest { page ->
                 val targetSort = sorts[page]
                 if (uiState.selectedSort != targetSort) {
                     viewModel.onEvent(BrowseUiEvent.SelectSort(targetSort))
                 }
                 val destGrid = gridStateFor(targetSort)
-                if (destGrid.firstVisibleItemIndex == 0 &&
-                    destGrid.firstVisibleItemScrollOffset == 0 &&
-                    scrollBehavior.state.heightOffset < 0f
-                ) {
+                val limit = scrollBehavior.state.heightOffsetLimit
+                val targetOffset = if (destGrid.firstVisibleItemIndex > 0) {
+                    limit
+                } else {
+                    (-destGrid.firstVisibleItemScrollOffset.toFloat()).coerceIn(limit, 0f)
+                }
+                if (abs(scrollBehavior.state.heightOffset - targetOffset) > 0.5f) {
                     animate(
                         initialValue = scrollBehavior.state.heightOffset,
-                        targetValue = 0f,
+                        targetValue = targetOffset,
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
                     ) { value, _ ->
                         scrollBehavior.state.heightOffset = value

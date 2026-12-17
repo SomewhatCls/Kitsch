@@ -5,6 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -86,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -123,6 +127,26 @@ fun LibraryScreen(
         val settledTab = tabs[pagerState.settledPage]
         if (settledTab != uiState.selectedTab) {
             viewModel.onEvent(LibraryUiEvent.SelectTab(settledTab))
+        }
+        val destList = when (settledTab) {
+            LibraryTab.INSTALLED -> installedListState
+            LibraryTab.OWNED -> ownedListState
+            LibraryTab.COLLECTIONS -> collectionsListState
+        }
+        val limit = scrollBehavior.state.heightOffsetLimit
+        val targetOffset = if (destList.firstVisibleItemIndex > 0) {
+            limit
+        } else {
+            (-destList.firstVisibleItemScrollOffset.toFloat()).coerceIn(limit, 0f)
+        }
+        if (abs(scrollBehavior.state.heightOffset - targetOffset) > 0.5f) {
+            animate(
+                initialValue = scrollBehavior.state.heightOffset,
+                targetValue = targetOffset,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            ) { value, _ ->
+                scrollBehavior.state.heightOffset = value
+            }
         }
     }
 
