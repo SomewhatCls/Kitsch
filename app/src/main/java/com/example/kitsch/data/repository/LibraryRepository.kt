@@ -54,6 +54,15 @@ class LibraryRepository @Inject constructor(
         }
     }
 
+    suspend fun syncInstalledGames() = withContext(Dispatchers.IO) {
+        val all = installedGameDao.getAll()
+        for (entity in all) {
+            if (!isPackageInstalled(entity.packageName)) {
+                installedGameDao.deleteByGameId(entity.gameId)
+            }
+        }
+    }
+
     suspend fun getInstalledSnapshot(gameId: Long, gameUrl: String): InstalledSnapshot? = withContext(Dispatchers.IO) {
         val entity = (if (gameId > 0L) installedGameDao.getByGameId(gameId) else null)
             ?: installedGameDao.getByGameUrl(gameUrl)

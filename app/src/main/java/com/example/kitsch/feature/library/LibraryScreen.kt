@@ -1,6 +1,12 @@
 package com.example.kitsch.feature.library
 
-import androidx.compose.foundation.clickable
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +24,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
@@ -44,17 +55,26 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.example.kitsch.domain.model.GameSummary
@@ -72,6 +92,37 @@ fun LibraryScreen(
     val pullToRefreshState = rememberPullToRefreshState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var uninstallQueue by remember { mutableStateOf<List<String>>(emptyList()) }
+    val uninstallLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onEvent(LibraryUiEvent.SyncInstalled)
+        uninstallQueue = uninstallQueue.drop(1)
+    }
+
+    LaunchedEffect(uninstallQueue) {
+        val nextPackage = uninstallQueue.firstOrNull() ?: return@LaunchedEffect
+        val intent = Intent(Intent.ACTION_DELETE, "package:$nextPackage".toUri())
+        runCatching { uninstallLauncher.launch(intent) }.onFailure {
+            uninstallQueue = uninstallQueue.drop(1)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onEvent(LibraryUiEvent.SyncInstalled)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    BackHandler(enabled = uiState.isSelectionMode) {
+        viewModel.onEvent(LibraryUiEvent.ClearSelection)
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -86,21 +137,53 @@ fun LibraryScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            val collectionSubtitle = uiState.selectedCollection?.let { "${it.gamesCount} games" }
+            val collectionSubtitle = if (!uiState.isSelectionMode) {
+                uiState.selectedCollection?.let { "${it.gamesCount} games" }
+            } else {
+                null
+            }
             MediumFlexibleTopAppBar(
                 title = {
-                    Text(uiState.selectedCollection?.title ?: "Library")
+                    val titleText = when {
+                        uiState.isSelectionMode -> "${uiState.selectedPackageNames.size} selected"
+                        uiState.selectedCollection != null -> uiState.selectedCollection!!.title
+                        else -> "Library"
+                    }
+                    Text(titleText)
                 },
                 subtitle = collectionSubtitle?.let { sub -> { Text(sub) } },
                 navigationIcon = {
-                    if (uiState.selectedCollection != null) {
-                        IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.CloseCollection) }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to collections")
+                    when {
+                        uiState.isSelectionMode -> {
+                            IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.ClearSelection) }) {
+                                Icon(Icons.Default.Close, contentDescription = "Cancel selection")
+                            }
+                        }
+                        uiState.selectedCollection != null -> {
+                            IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.CloseCollection) }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to collections")
+                            }
                         }
                     }
                 },
                 actions = {
-                    if (uiState.selectedTab == LibraryTab.INSTALLED && uiState.installedGames.isNotEmpty()) {
+                    if (uiState.isSelectionMode) {
+                        IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.SelectAllInstalled) }) {
+                            Icon(Icons.Default.SelectAll, contentDescription = "Select all")
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                val targets = uiState.selectedPackageNames.toList()
+                                viewModel.onEvent(LibraryUiEvent.ClearSelection)
+                                if (targets.isNotEmpty()) {
+                                    uninstallQueue = targets
+                                }
+                            },
+                            modifier = Modifier.padding(end = 8.dp)
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Uninstall selected")
+                        }
+                    } else if (uiState.selectedTab == LibraryTab.INSTALLED && uiState.installedGames.isNotEmpty()) {
                         FilledTonalIconButton(
                             onClick = { viewModel.onEvent(LibraryUiEvent.CheckUpdates) },
                             modifier = Modifier.padding(end = 8.dp)
@@ -172,7 +255,9 @@ fun LibraryScreen(
                         InstalledGamesList(
                             games = uiState.installedGames,
                             updateGameIds = uiState.updateGameIds,
+                            selectedPackageNames = uiState.selectedPackageNames,
                             onGameClick = { g -> onGameClick(g.gameUrl, g.gameId, g.title, g.coverUrl) },
+                            onToggleSelect = { pkg -> viewModel.onEvent(LibraryUiEvent.ToggleSelectPackage(pkg)) },
                             onLaunchPackage = onLaunchPackage
                         )
                     }
@@ -361,11 +446,14 @@ private fun GameListContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InstalledGamesList(
     games: List<InstalledGameItem>,
     updateGameIds: Set<Long>,
+    selectedPackageNames: Set<String>,
     onGameClick: (InstalledGameItem) -> Unit,
+    onToggleSelect: (String) -> Unit,
     onLaunchPackage: (String) -> Unit
 ) {
     if (games.isEmpty()) {
@@ -379,6 +467,9 @@ private fun InstalledGamesList(
         return
     }
 
+    val isSelectionMode = selectedPackageNames.isNotEmpty()
+    val haptics = LocalHapticFeedback.current
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -386,14 +477,37 @@ private fun InstalledGamesList(
     ) {
         items(games, key = { it.gameId }) { game ->
             val hasUpdate = game.gameId in updateGameIds
+            val isSelected = game.packageName in selectedPackageNames
             Card(
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    containerColor = if (isSelected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    }
                 ),
+                border = if (isSelected) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                } else {
+                    null
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onGameClick(game) }
+                    .clip(RoundedCornerShape(24.dp))
+                    .combinedClickable(
+                        onClick = {
+                            if (isSelectionMode) {
+                                onToggleSelect(game.packageName)
+                            } else {
+                                onGameClick(game)
+                            }
+                        },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleSelect(game.packageName)
+                        }
+                    )
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -437,9 +551,25 @@ private fun InstalledGamesList(
                             }
                         }
                     }
-                    FilledTonalButton(onClick = { onLaunchPackage(game.packageName) }) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("Play")
+                    if (isSelectionMode) {
+                        Icon(
+                            imageVector = if (isSelected) {
+                                Icons.Default.CheckCircle
+                            } else {
+                                Icons.Default.RadioButtonUnchecked
+                            },
+                            contentDescription = if (isSelected) "Selected" else "Not selected",
+                            tint = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    } else {
+                        FilledTonalButton(onClick = { onLaunchPackage(game.packageName) }) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Play")
+                        }
                     }
                 }
             }

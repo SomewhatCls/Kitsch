@@ -32,14 +32,22 @@ data class LibraryUiState(
     val selectedCollection: CollectionSummary? = null,
     val collectionGames: List<GameSummary> = emptyList(),
     val installedGames: List<InstalledGameItem> = emptyList(),
+    val selectedPackageNames: Set<String> = emptySet(),
     val updateGameIds: Set<Long> = emptySet(),
     val errorMessage: String? = null,
     val snackbarMessage: String? = null
-)
+) {
+    val isSelectionMode: Boolean
+        get() = selectedPackageNames.isNotEmpty()
+}
 
 sealed interface LibraryUiEvent {
     data class SelectTab(val tab: LibraryTab) : LibraryUiEvent
     data object Refresh : LibraryUiEvent
+    data object SyncInstalled : LibraryUiEvent
+    data class ToggleSelectPackage(val packageName: String) : LibraryUiEvent
+    data object SelectAllInstalled : LibraryUiEvent
+    data object ClearSelection : LibraryUiEvent
     data class OpenCollection(val collection: CollectionSummary) : LibraryUiEvent
     data object CloseCollection : LibraryUiEvent
     data object CheckUpdates : LibraryUiEvent
@@ -57,8 +65,17 @@ class LibraryViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
+            libraryRepository.syncInstalledGames()
+        }
+        viewModelScope.launch {
             libraryRepository.observeInstalledGames().collect { installed ->
-                _uiState.update { it.copy(installedGames = installed) }
+                val validPackages = installed.map { it.packageName }.toSet()
+                _uiState.update { state ->
+                    state.copy(
+                        installedGames = installed,
+                        selectedPackageNames = state.selectedPackageNames.intersect(validPackages)
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -84,17 +101,48 @@ class LibraryViewModel @Inject constructor(
     fun onEvent(event: LibraryUiEvent) {
         when (event) {
             is LibraryUiEvent.SelectTab -> {
-                _uiState.update { it.copy(selectedTab = event.tab) }
-                if (event.tab != LibraryTab.INSTALLED && _uiState.value.isAuthenticated) {
+                _uiState.update {
+                    it.copy(
+                        selectedTab = event.tab,
+                        selectedPackageNames = emptySet()
+                    )
+                }
+                if (event.tab == LibraryTab.INSTALLED) {
+                    viewModelScope.launch { libraryRepository.syncInstalledGames() }
+                } else if (_uiState.value.isAuthenticated) {
                     refreshRemoteLibrary(isPullRefresh = false)
                 }
             }
             LibraryUiEvent.Refresh -> {
                 if (_uiState.value.selectedTab == LibraryTab.INSTALLED) {
+                    viewModelScope.launch { libraryRepository.syncInstalledGames() }
                     checkForUpdates()
                 } else {
                     refreshRemoteLibrary(isPullRefresh = true)
                 }
+            }
+            LibraryUiEvent.SyncInstalled -> {
+                viewModelScope.launch { libraryRepository.syncInstalledGames() }
+            }
+            is LibraryUiEvent.ToggleSelectPackage -> {
+                _uiState.update { state ->
+                    val next = if (event.packageName in state.selectedPackageNames) {
+                        state.selectedPackageNames - event.packageName
+                    } else {
+                        state.selectedPackageNames + event.packageName
+                    }
+                    state.copy(selectedPackageNames = next)
+                }
+            }
+            LibraryUiEvent.SelectAllInstalled -> {
+                _uiState.update { state ->
+                    val all = state.installedGames.map { it.packageName }.toSet()
+                    val next = if (state.selectedPackageNames.size == all.size) emptySet() else all
+                    state.copy(selectedPackageNames = next)
+                }
+            }
+            LibraryUiEvent.ClearSelection -> {
+                _uiState.update { it.copy(selectedPackageNames = emptySet()) }
             }
             is LibraryUiEvent.OpenCollection -> openCollection(event.collection)
             LibraryUiEvent.CloseCollection -> {
