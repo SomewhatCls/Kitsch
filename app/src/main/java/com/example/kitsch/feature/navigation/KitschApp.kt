@@ -276,8 +276,24 @@ fun KitschApp(
                             onNavigateToAuth = { topLevelBackStack.selectTopLevel(KitschNavKey.Settings) }
                         )
                     }
-                    entry<KitschNavKey.Downloads> {
+                    entry<KitschNavKey.Downloads>(
+                        metadata = ListDetailSceneStrategy.listPane(
+                            detailPlaceholder = {
+                                PlaceholderPane("Select a download to view details")
+                            }
+                        )
+                    ) {
                         DownloadsScreen(
+                            onGameClick = { url, id, title, cover ->
+                                topLevelBackStack.navigate(
+                                    KitschNavKey.Detail(
+                                        gameUrl = url,
+                                        gameId = id,
+                                        title = title,
+                                        coverUrl = cover
+                                    )
+                                )
+                            },
                             onRequestUnknownSources = openUnknownSourcesSettings
                         )
                     }

@@ -58,6 +58,7 @@ import java.io.File
 
 @Composable
 fun DownloadsScreen(
+    onGameClick: (url: String, gameId: Long, title: String, coverUrl: String?) -> Unit,
     onRequestUnknownSources: () -> Unit,
     viewModel: DownloadsViewModel = hiltViewModel()
 ) {
@@ -122,6 +123,11 @@ fun DownloadsScreen(
                 items(uiState.tasks, key = { it.workId }) { task ->
                     DownloadTaskCard(
                         task = task,
+                        onClick = {
+                            if (task.gameUrl.isNotBlank()) {
+                                onGameClick(task.gameUrl, task.gameId, task.title, task.coverUrl)
+                            }
+                        },
                         onInstall = { viewModel.onEvent(DownloadsUiEvent.InstallTask(task)) },
                         onCancel = { viewModel.onEvent(DownloadsUiEvent.CancelTask(task.workId)) },
                         onRemove = { viewModel.onEvent(DownloadsUiEvent.RemoveTask(task.workId)) }
@@ -136,6 +142,7 @@ fun DownloadsScreen(
 @Composable
 private fun DownloadTaskCard(
     task: DownloadTaskEntity,
+    onClick: () -> Unit,
     onInstall: () -> Unit,
     onCancel: () -> Unit,
     onRemove: () -> Unit
@@ -155,6 +162,7 @@ private fun DownloadTaskCard(
     }
 
     Card(
+        onClick = onClick,
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
