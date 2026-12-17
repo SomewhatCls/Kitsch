@@ -142,7 +142,6 @@ fun BrowseScreen(
     }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             MediumFlexibleTopAppBar(
@@ -281,6 +280,11 @@ fun BrowseScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection)
+                ) {
                 when {
                     uiState.isLoading && uiState.games.isEmpty() -> {
                         Box(
@@ -368,6 +372,7 @@ fun BrowseScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

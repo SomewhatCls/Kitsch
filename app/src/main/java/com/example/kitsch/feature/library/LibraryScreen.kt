@@ -133,7 +133,6 @@ fun LibraryScreen(
     }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -242,6 +241,11 @@ fun LibraryScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection)
+                ) {
                 when {
                     uiState.selectedCollection != null -> {
                         GameListContent(
@@ -345,6 +349,7 @@ fun LibraryScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
