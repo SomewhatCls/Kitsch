@@ -319,24 +319,29 @@ class GameDetailViewModel @Inject constructor(
                     return
                 }
                 viewModelScope.launch {
-                    apkInstaller.installApk(
-                        apkFilePath = state.apkFilePath,
-                        gameId = detail.gameId,
-                        gameUrl = detail.url,
-                        title = detail.title,
-                        coverUrl = detail.coverUrl,
-                        uploadId = state.upload.id,
-                        buildId = state.upload.buildId,
-                        channelName = state.upload.channelName
-                    ).onFailure { error ->
-                        _uiState.update { it.copy(snackbarMessage = error.message ?: "Install failed") }
+                    _uiState.update { it.copy(installState = InstallState.Installing) }
+                    try {
+                        apkInstaller.installApk(
+                            apkFilePath = state.apkFilePath,
+                            gameId = detail.gameId,
+                            gameUrl = detail.url,
+                            title = detail.title,
+                            coverUrl = detail.coverUrl,
+                            uploadId = state.upload.id,
+                            buildId = state.upload.buildId,
+                            channelName = state.upload.channelName
+                        ).onFailure { error ->
+                            _uiState.update { it.copy(snackbarMessage = error.message ?: "Install failed") }
+                        }
+                    } finally {
+                        recomputeInstallState()
                     }
                 }
             }
             is InstallState.Installed -> {
                 _effects.tryEmit(GameDetailEffect.LaunchPackage(state.packageName))
             }
-            InstallState.Checking, is InstallState.Downloading -> Unit
+            InstallState.Checking, is InstallState.Downloading, InstallState.Installing -> Unit
         }
     }
 

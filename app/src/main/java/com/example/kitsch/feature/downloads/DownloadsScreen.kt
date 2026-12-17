@@ -186,7 +186,14 @@ private fun DownloadTaskCard(
                 }
             }
 
-            if (isActive) {
+            if (task.status == "INSTALLING") {
+                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = "Preparing install...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (isActive) {
                 val progress = if (task.status == "DOWNLOADING" && task.totalBytes > 0L) {
                     (task.bytesDownloaded.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
                 } else {
@@ -198,7 +205,7 @@ private fun DownloadTaskCard(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        text = "${formatBytes(task.bytesDownloaded)} / ${formatBytes(task.totalBytes)} (${(progress * 100).toInt()}%)",
+                        text = "${formatMegabytes(task.bytesDownloaded)} / ${formatMegabytes(task.totalBytes)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -217,7 +224,7 @@ private fun DownloadTaskCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Ready to install (${formatBytes(task.totalBytes)})",
+                        text = "Ready to install (${formatMegabytes(task.totalBytes)})",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -244,13 +251,7 @@ private fun DownloadTaskCard(
     }
 }
 
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 B"
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    return when {
-        mb >= 1.0 -> "${"%.1f".format(mb)} MB"
-        kb >= 1.0 -> "${"%.0f".format(kb)} KB"
-        else -> "$bytes B"
-    }
+private fun formatMegabytes(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return "${"%.1f".format(mb)} MB"
 }

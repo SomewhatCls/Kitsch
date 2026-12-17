@@ -2,6 +2,12 @@ package com.example.kitsch.feature.detail
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +24,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.PlayArrow
@@ -61,12 +71,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -80,7 +98,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -164,6 +185,7 @@ fun GameDetailScreen(
     }
 
     val displayTitle = uiState.detail?.title ?: uiState.fallbackTitle.ifBlank { "Game Details" }
+    var viewerImages by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
 
     Scaffold(
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -260,6 +282,7 @@ fun GameDetailScreen(
                                         .padding(horizontal = 16.dp)
                                         .aspectRatio(16f / 9f)
                                         .clip(RoundedCornerShape(28.dp))
+                                        .clickable { viewerImages = listOf(heroImage) to 0 }
                                 )
                             }
 
@@ -360,39 +383,68 @@ fun GameDetailScreen(
                                     }
                                 }
 
-                                if (uiState.installState is InstallState.Downloading) {
-                                    val dl = uiState.installState as InstallState.Downloading
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shape = RoundedCornerShape(20.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                when (val currentInstall = uiState.installState) {
+                                    is InstallState.Downloading -> {
+                                        val progressLabel = when {
+                                            currentInstall.totalBytes > 0L ->
+                                                "Downloading (${formatMegabytes(currentInstall.bytesDownloaded)} / ${formatMegabytes(currentInstall.totalBytes)})"
+                                            currentInstall.bytesDownloaded > 0L ->
+                                                "Downloading (${formatMegabytes(currentInstall.bytesDownloaded)})"
+                                            else -> "Preparing download..."
+                                        }
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            shape = RoundedCornerShape(20.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp)
                                         ) {
-                                            Text(
-                                                text = if (dl.progress != null) {
-                                                    "Downloading APK (${(dl.progress * 100).toInt()}%)..."
-                                                } else {
-                                                    "Preparing APK download..."
-                                                },
-                                                style = MaterialTheme.typography.labelLarge
-                                            )
-                                            if (dl.progress != null) {
-                                                LinearWavyProgressIndicator(
-                                                    progress = { dl.progress },
-                                                    modifier = Modifier.fillMaxWidth()
+                                            Column(
+                                                modifier = Modifier.padding(16.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = progressLabel,
+                                                    style = MaterialTheme.typography.labelLarge
                                                 )
-                                            } else {
+                                                if (currentInstall.progress != null) {
+                                                    LinearWavyProgressIndicator(
+                                                        progress = { currentInstall.progress },
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                } else {
+                                                    LinearWavyProgressIndicator(
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    InstallState.Installing -> {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            shape = RoundedCornerShape(20.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(16.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Preparing install...",
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
                                                 LinearWavyProgressIndicator(
                                                     modifier = Modifier.fillMaxWidth()
                                                 )
                                             }
                                         }
                                     }
+
+                                    else -> Unit
                                 }
 
                                 if (detail.screenshots.isNotEmpty()) {
@@ -419,6 +471,9 @@ fun GameDetailScreen(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .maskClip(MaterialTheme.shapes.extraLarge)
+                                                    .clickable {
+                                                        viewerImages = detail.screenshots to index
+                                                    }
                                             )
                                         }
                                     }
@@ -429,6 +484,7 @@ fun GameDetailScreen(
                                     RichDescriptionContent(
                                         blocks = detail.descriptionBlocks,
                                         onOpenLink = { url -> CustomTabsLauncher.launch(context, url) },
+                                        onImageClick = { url -> viewerImages = listOf(url) to 0 },
                                         modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 } else if (detail.description.isNotBlank()) {
@@ -489,10 +545,11 @@ fun GameDetailScreen(
                                 InstallState.SignInRequired -> Triple("Sign in to Download", Icons.Default.Download, true)
                                 is InstallState.NotOwned -> Triple("Buy (${s.priceLabel})", Icons.Default.ShoppingCart, true)
                                 InstallState.NoAndroidApk -> Triple("Open on itch.io", Icons.AutoMirrored.Filled.OpenInNew, true)
-                                is InstallState.DownloadAvailable -> Triple("Download APK", Icons.Default.Download, true)
+                                is InstallState.DownloadAvailable -> Triple("Download", Icons.Default.Download, true)
                                 is InstallState.Downloading -> Triple("Downloading...", Icons.Default.Download, false)
-                                is InstallState.ReadyToInstall -> Triple("Install APK", Icons.Default.InstallMobile, true)
-                                is InstallState.UpdateAvailable -> Triple("Update APK", Icons.Default.SystemUpdate, true)
+                                InstallState.Installing -> Triple("Installing...", Icons.Default.InstallMobile, false)
+                                is InstallState.ReadyToInstall -> Triple("Install", Icons.Default.InstallMobile, true)
+                                is InstallState.UpdateAvailable -> Triple("Update", Icons.Default.SystemUpdate, true)
                                 is InstallState.Installed -> Triple("Play", Icons.Default.PlayArrow, true)
                             }
 
@@ -562,12 +619,202 @@ fun GameDetailScreen(
                 }
             }
         }
+        viewerImages?.let { (images, startIndex) ->
+            FullScreenImageViewerDialog(
+                images = images,
+                initialIndex = startIndex,
+                onDismiss = { viewerImages = null }
+            )
+        }
+}
+
+@Composable
+private fun FullScreenImageViewerDialog(
+    images: List<String>,
+    initialIndex: Int,
+    onDismiss: () -> Unit
+) {
+    if (images.isEmpty()) return
+    val safeStart = initialIndex.coerceIn(0, images.lastIndex)
+    val pagerState = rememberPagerState(initialPage = safeStart) { images.size }
+    var isCurrentPageZoomed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        isCurrentPageZoomed = false
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.96f))
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !isCurrentPageZoomed,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                ZoomableImagePage(
+                    imageUrl = images[page],
+                    contentDescription = "Image ${page + 1}",
+                    isActivePage = pagerState.currentPage == page,
+                    onZoomChanged = { zoomed ->
+                        if (pagerState.currentPage == page) {
+                            isCurrentPageZoomed = zoomed
+                        }
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (images.size > 1) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.55f),
+                        contentColor = Color.White
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / ${images.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.55f),
+                    contentColor = Color.White
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close image viewer"
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomableImagePage(
+    imageUrl: String,
+    contentDescription: String,
+    isActivePage: Boolean,
+    onZoomChanged: (Boolean) -> Unit
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage && scale != 1f) {
+            scale = 1f
+            offset = Offset.Zero
+        }
+    }
+
+    fun clampOffset(candidate: Offset, targetScale: Float): Offset {
+        if (targetScale <= 1f) return Offset.Zero
+        val maxX = ((containerSize.width * targetScale) - containerSize.width) / 2f
+        val maxY = ((containerSize.height * targetScale) - containerSize.height) / 2f
+        return Offset(
+            x = candidate.x.coerceIn(-maxX.coerceAtLeast(0f), maxX.coerceAtLeast(0f)),
+            y = candidate.y.coerceIn(-maxY.coerceAtLeast(0f), maxY.coerceAtLeast(0f))
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { containerSize = it }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = { tapOffset ->
+                        if (scale > 1.05f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                            onZoomChanged(false)
+                        } else {
+                            val targetScale = 2.5f
+                            val centerX = containerSize.width / 2f
+                            val centerY = containerSize.height / 2f
+                            val focusOffset = Offset(
+                                x = (centerX - tapOffset.x) * (targetScale - 1f),
+                                y = (centerY - tapOffset.y) * (targetScale - 1f)
+                            )
+                            scale = targetScale
+                            offset = clampOffset(focusOffset, targetScale)
+                            onZoomChanged(true)
+                        }
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointerCount = event.changes.count { it.pressed }
+                        if (pointerCount > 1 || scale > 1.01f) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            val newOffset = if (newScale > 1.01f) {
+                                clampOffset(offset + panChange, newScale)
+                            } else {
+                                Offset.Zero
+                            }
+                            scale = newScale
+                            offset = newOffset
+                            onZoomChanged(newScale > 1.01f)
+                            event.changes.forEach { change ->
+                                if (change.pressed) change.consume()
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        AsyncImage(
+            model = imageUrl,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+        )
+    }
 }
 
 @Composable
 private fun RichDescriptionContent(
     blocks: List<DescriptionBlock>,
     onOpenLink: (String) -> Unit,
+    onImageClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val linkColor = MaterialTheme.colorScheme.primary
@@ -659,6 +906,7 @@ private fun RichDescriptionContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(20.dp))
+                            .clickable { onImageClick(block.url) }
                     )
                 }
 
@@ -673,9 +921,14 @@ private fun RichDescriptionContent(
     }
 }
 
+private fun formatMegabytes(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return "${"%.1f".format(mb)} MB"
+}
+
 private fun buildRunsAnnotatedString(
     runs: List<TextRun>,
-    linkColor: androidx.compose.ui.graphics.Color,
+    linkColor: Color,
     onOpenLink: (String) -> Unit
 ): AnnotatedString = buildAnnotatedString {
     runs.forEach { run ->
@@ -692,7 +945,7 @@ private fun buildRunsAnnotatedString(
             fontWeight = if (run.bold) FontWeight.Bold else null,
             fontStyle = if (run.italic) FontStyle.Italic else null,
             textDecoration = decoration,
-            color = if (run.linkUrl != null) linkColor else androidx.compose.ui.graphics.Color.Unspecified
+            color = if (run.linkUrl != null) linkColor else Color.Unspecified
         )
         if (!run.linkUrl.isNullOrBlank()) {
             withLink(

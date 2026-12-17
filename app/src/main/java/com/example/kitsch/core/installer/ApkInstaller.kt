@@ -92,7 +92,12 @@ class ApkInstaller @Inject constructor(
             try {
                 apkFile.inputStream().use { input ->
                     session.openWrite("kitsch_install_$sessionId.apk", 0, apkFile.length()).use { output ->
-                        input.copyTo(output)
+                        val buffer = ByteArray(256 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                        }
                         session.fsync(output)
                     }
                 }

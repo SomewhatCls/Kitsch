@@ -64,7 +64,10 @@ class UploadResolver @Inject constructor() {
         activeDownload: ActiveDownloadSnapshot?,
         installed: InstalledSnapshot?
     ): InstallState {
-        // 1. Active download takes top priority
+        // 1. Active install staging or active download takes top priority
+        if (activeDownload != null && activeDownload.status == "INSTALLING") {
+            return InstallState.Installing
+        }
         if (activeDownload != null && activeDownload.status in ACTIVE_DOWNLOAD_STATUSES) {
             val progress = if (activeDownload.totalBytes > 0L && activeDownload.status == "DOWNLOADING") {
                 (activeDownload.bytesDownloaded.toFloat() / activeDownload.totalBytes.toFloat()).coerceIn(0f, 1f)

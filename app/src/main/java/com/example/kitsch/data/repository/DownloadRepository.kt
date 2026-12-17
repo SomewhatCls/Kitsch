@@ -52,10 +52,14 @@ class DownloadRepository @Inject constructor(
             .setInputData(
                 workDataOf(
                     ApkDownloadWorker.KEY_GAME_ID to gameId,
+                    ApkDownloadWorker.KEY_GAME_URL to gameUrl,
                     ApkDownloadWorker.KEY_UPLOAD_ID to upload.id,
                     ApkDownloadWorker.KEY_DOWNLOAD_KEY_ID to (downloadKeyId ?: -1L),
                     ApkDownloadWorker.KEY_TITLE to title,
-                    ApkDownloadWorker.KEY_FILENAME to upload.filename
+                    ApkDownloadWorker.KEY_COVER_URL to coverUrl,
+                    ApkDownloadWorker.KEY_FILENAME to upload.filename,
+                    ApkDownloadWorker.KEY_BUILD_ID to (upload.buildId ?: -1L),
+                    ApkDownloadWorker.KEY_CHANNEL_NAME to upload.channelName
                 )
             )
             .build()
