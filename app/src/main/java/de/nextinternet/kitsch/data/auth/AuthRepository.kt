@@ -4,10 +4,16 @@ import android.net.Uri
 import de.nextinternet.kitsch.BuildConfig
 import de.nextinternet.kitsch.data.api.ItchApiService
 import de.nextinternet.kitsch.data.api.ItchUserDto
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.jsoup.Jsoup
+import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -19,7 +25,8 @@ sealed interface OAuthCallbackResult {
 @Singleton
 class AuthRepository @Inject constructor(
     private val tokenStore: EncryptedAuthTokenStore,
-    private val apiService: ItchApiService
+    private val apiService: ItchApiService,
+    private val okHttpClient: OkHttpClient
 ) {
     val tokensFlow: Flow<AuthTokens> = tokenStore.tokensFlow
 
@@ -110,7 +117,38 @@ class AuthRepository @Inject constructor(
 
     suspend fun fetchProfile(): Result<ItchUserDto> = runCatching {
         val response = apiService.getProfile()
-        response.user ?: error(response.errors?.joinToString(", ") ?: "Unable to load itch.io profile")
+        val user = response.user ?: error(response.errors?.joinToString(", ") ?: "Unable to load itch.io profile")
+        if (user.resolvedAvatarUrl.isNullOrBlank() && user.username.isNotBlank()) {
+            val fallbackAvatar = fetchDefaultProfileAvatarUrl(user.username)
+            if (!fallbackAvatar.isNullOrBlank()) {
+                user.copy(coverUrl = fallbackAvatar)
+            } else {
+                user
+            }
+        } else {
+            user
+        }
+    }
+
+    /**
+     * When a user has not uploaded a custom avatar, itch.io's `/profile` API omits `cover_url`
+     * even though the web profile renders their assigned default creature avatar (`img.avatar`).
+     */
+    private suspend fun fetchDefaultProfileAvatarUrl(username: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val encoded = URLEncoder.encode(username, Charsets.UTF_8.name())
+            val profileUrl = "https://itch.io/profile/$encoded"
+            val request = Request.Builder()
+                .url(profileUrl)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val html = response.body.string()
+                val doc = Jsoup.parse(html, "https://itch.io")
+                doc.selectFirst("img.avatar")?.absUrl("src")?.takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
     }
 
     suspend fun signOut() {

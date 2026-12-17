@@ -220,12 +220,14 @@ fun AuthScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            val avatarUrl = uiState.user?.coverUrl
-                            if (!avatarUrl.isNullOrBlank()) {
+                            val avatarUrl = uiState.user?.resolvedAvatarUrl
+                            var avatarLoadFailed by remember(avatarUrl) { mutableStateOf(false) }
+                            if (!avatarUrl.isNullOrBlank() && !avatarLoadFailed) {
                                 AsyncImage(
                                     model = avatarUrl,
                                     contentDescription = "Profile avatar",
                                     contentScale = ContentScale.Crop,
+                                    onError = { avatarLoadFailed = true },
                                     modifier = Modifier
                                         .size(64.dp)
                                         .clip(CircleShape)

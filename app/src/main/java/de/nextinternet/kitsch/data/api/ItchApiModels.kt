@@ -50,10 +50,15 @@ data class ItchUserDto(
     @SerialName("username") val username: String = "",
     @SerialName("display_name") val displayName: String? = null,
     @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("still_cover_url") val stillCoverUrl: String? = null,
     @SerialName("url") val url: String = "",
     @SerialName("gamer") val gamer: Boolean = false,
     @SerialName("developer") val developer: Boolean = false
-)
+) {
+    val resolvedAvatarUrl: String?
+        get() = coverUrl?.takeIf { it.isNotBlank() }
+            ?: stillCoverUrl?.takeIf { it.isNotBlank() }
+}
 
 @Serializable
 data class OwnedKeysResponse(
