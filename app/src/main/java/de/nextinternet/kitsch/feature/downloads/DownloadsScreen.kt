@@ -1,8 +1,13 @@
 package de.nextinternet.kitsch.feature.downloads
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,11 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -34,12 +42,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +76,15 @@ fun DownloadsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var showClearActiveDialog by remember { mutableStateOf(false) }
+
+    val hasActiveDownloads = uiState.tasks.any { task ->
+        task.status == "QUEUED" ||
+            task.status == "RESOLVING" ||
+            task.status == "DOWNLOADING" ||
+            task.status == "UNPACKING" ||
+            task.status == "INSTALLING"
+    }
 
     LaunchedEffect(Unit) {
         viewModel.effects.collect { effect ->
@@ -82,10 +102,54 @@ fun DownloadsScreen(
         }
     }
 
+    if (showClearActiveDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearActiveDialog = false },
+            title = { Text("Clear all downloads?") },
+            text = {
+                Text("This will cancel active downloads and remove all items from the downloads list.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearActiveDialog = false
+                        viewModel.onEvent(DownloadsUiEvent.ClearAll)
+                    }
+                ) {
+                    Text("Clear all")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearActiveDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            AnimatedVisibility(
+                visible = uiState.tasks.isNotEmpty(),
+                enter = scaleIn() + fadeIn(),
+                exit = scaleOut() + fadeOut()
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        if (hasActiveDownloads) {
+                            showClearActiveDialog = true
+                        } else {
+                            viewModel.onEvent(DownloadsUiEvent.ClearAll)
+                        }
+                    },
+                    icon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+                    text = { Text("Clear all") }
+                )
+            }
+        },
         topBar = {
             val subtitleText = uiState.tasks.takeIf { it.isNotEmpty() }?.let { "${it.size} items" }
             SmoothCollapsingTopAppBar(
@@ -115,7 +179,7 @@ fun DownloadsScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = innerPadding.calculateTopPadding() + 8.dp,
-                    bottom = 24.dp
+                    bottom = 88.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()

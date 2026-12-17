@@ -27,6 +27,7 @@ sealed interface DownloadsUiEvent {
     data class InstallTask(val task: DownloadTaskEntity) : DownloadsUiEvent
     data class CancelTask(val workId: String) : DownloadsUiEvent
     data class RemoveTask(val workId: String) : DownloadsUiEvent
+    data object ClearAll : DownloadsUiEvent
     data object ClearSnackbar : DownloadsUiEvent
 }
 
@@ -72,6 +73,9 @@ class DownloadsViewModel @Inject constructor(
             }
             is DownloadsUiEvent.RemoveTask -> {
                 viewModelScope.launch { downloadRepository.removeTask(event.workId) }
+            }
+            DownloadsUiEvent.ClearAll -> {
+                viewModelScope.launch { downloadRepository.clearAllTasks() }
             }
             DownloadsUiEvent.ClearSnackbar -> {
                 _uiState.update { it.copy(snackbarMessage = null) }

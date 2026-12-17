@@ -204,4 +204,23 @@ class DownloadRepository @Inject constructor(
         }
         downloadTaskDao.deleteByWorkId(workId)
     }
+
+    suspend fun clearAllTasks() = withContext(Dispatchers.IO) {
+        val tasks = downloadTaskDao.getAll()
+        for (task in tasks) {
+            if (task.status in ACTIVE_STATUSES) {
+                runCatching { workManager.cancelWorkById(UUID.fromString(task.workId)) }
+            }
+            downloadNotificationManager.cancelProgress(task.workId)
+            downloadNotificationManager.cancelReadyToInstall(task.workId)
+            task.apkFilePath?.let { path ->
+                runCatching { File(path).delete() }
+            }
+        }
+        downloadTaskDao.deleteAll()
+    }
+
+    private companion object {
+        val ACTIVE_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING", "UNPACKING", "INSTALLING")
+    }
 }

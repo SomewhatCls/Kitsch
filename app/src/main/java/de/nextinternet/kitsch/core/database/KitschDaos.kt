@@ -113,6 +113,12 @@ interface DownloadTaskDao {
         updatedAtMillis: Long
     )
 
+    @Query("SELECT * FROM download_tasks")
+    suspend fun getAll(): List<DownloadTaskEntity>
+
     @Query("DELETE FROM download_tasks WHERE workId = :workId")
     suspend fun deleteByWorkId(workId: String)
+
+    @Query("DELETE FROM download_tasks")
+    suspend fun deleteAll()
 }
