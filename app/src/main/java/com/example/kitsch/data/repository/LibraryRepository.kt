@@ -14,11 +14,19 @@ import com.example.kitsch.domain.model.OwnedGameItem
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+
+data class OwnedGamesSnapshot(
+    val gameIds: Set<Long> = emptySet(),
+    val normalizedUrls: Set<String> = emptySet()
+)
 
 @Singleton
 class LibraryRepository @Inject constructor(
@@ -29,6 +37,8 @@ class LibraryRepository @Inject constructor(
     private val rssCatalogParser: RssCatalogParser
 ) {
     private val ownedKeyByGameId = ConcurrentHashMap<Long, Long>()
+    private val _ownedGamesFlow = MutableStateFlow(OwnedGamesSnapshot())
+    val ownedGamesFlow: StateFlow<OwnedGamesSnapshot> = _ownedGamesFlow.asStateFlow()
     @Volatile
     private var ownedKeysLoaded: Boolean = false
 
@@ -87,7 +97,7 @@ class LibraryRepository @Inject constructor(
                 error(response.errors.joinToString(", "))
             }
             ownedKeysLoaded = true
-            response.ownedKeys.mapNotNull { key ->
+            val items = response.ownedKeys.mapNotNull { key ->
                 val gameDto = key.game ?: return@mapNotNull null
                 ownedKeyByGameId[gameDto.id] = key.id
                 OwnedGameItem(
@@ -95,6 +105,22 @@ class LibraryRepository @Inject constructor(
                     game = gameDto.toGameSummary()
                 )
             }
+            val current = _ownedGamesFlow.value
+            val updatedIds = if (page == 1) {
+                items.map { it.game.id }.filter { it > 0L }.toSet()
+            } else {
+                current.gameIds + items.map { it.game.id }.filter { it > 0L }
+            }
+            val updatedUrls = if (page == 1) {
+                items.map { normalizeGameUrl(it.game.url) }.filter { it.isNotBlank() }.toSet()
+            } else {
+                current.normalizedUrls + items.map { normalizeGameUrl(it.game.url) }.filter { it.isNotBlank() }
+            }
+            _ownedGamesFlow.value = OwnedGamesSnapshot(
+                gameIds = updatedIds,
+                normalizedUrls = updatedUrls
+            )
+            items
         }
     }
 
@@ -107,7 +133,11 @@ class LibraryRepository @Inject constructor(
     fun clearOwnedKeysCache() {
         ownedKeysLoaded = false
         ownedKeyByGameId.clear()
+        _ownedGamesFlow.value = OwnedGamesSnapshot()
     }
+
+    private fun normalizeGameUrl(url: String): String =
+        url.trim().lowercase().trimEnd('/')
 
     fun getCachedDownloadKeyId(gameId: Long): Long? = ownedKeyByGameId[gameId]
 

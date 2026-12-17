@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
@@ -354,6 +355,8 @@ fun BrowseScreen(
                                 }
                                 GameGridCard(
                                     game = game,
+                                    isInstalled = uiState.isInstalled(game),
+                                    isOwned = uiState.isOwned(game),
                                     onClick = { onGameClick(game) }
                                 )
                             }
@@ -532,6 +535,8 @@ fun BrowseScreen(
 @Composable
 private fun GameGridCard(
     game: GameSummary,
+    isInstalled: Boolean,
+    isOwned: Boolean,
     onClick: () -> Unit
 ) {
     Card(
@@ -556,6 +561,40 @@ private fun GameGridCard(
                         .fillMaxSize()
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 )
+                if (isInstalled || isOwned) {
+                    Surface(
+                        color = if (isInstalled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        contentColor = if (isInstalled) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isInstalled) Icons.Default.CheckCircle else Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (isInstalled) "Installed" else "Owned",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
                 Surface(
                     color = when {
                         game.isOnSale -> MaterialTheme.colorScheme.tertiaryContainer

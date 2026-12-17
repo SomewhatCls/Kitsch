@@ -2,7 +2,9 @@ package com.example.kitsch.feature.browse
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.kitsch.data.auth.EncryptedAuthTokenStore
 import com.example.kitsch.data.repository.CatalogRepository
+import com.example.kitsch.data.repository.LibraryRepository
 import com.example.kitsch.data.settings.UserPreferencesStore
 import com.example.kitsch.domain.model.BrowseSort
 import com.example.kitsch.domain.model.GameSummary
@@ -21,6 +23,10 @@ import kotlin.time.Duration.Companion.milliseconds
 
 data class BrowseUiState(
     val games: List<GameSummary> = emptyList(),
+    val installedGameIds: Set<Long> = emptySet(),
+    val installedGameUrls: Set<String> = emptySet(),
+    val ownedGameIds: Set<Long> = emptySet(),
+    val ownedGameUrls: Set<String> = emptySet(),
     val selectedSort: BrowseSort = BrowseSort.POPULAR,
     val selectedTags: List<String> = emptyList(),
     val allowNsfwContent: Boolean = false,
@@ -34,7 +40,19 @@ data class BrowseUiState(
     val hasMorePages: Boolean = true,
     val showTagSheet: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    fun isInstalled(game: GameSummary): Boolean {
+        if (game.id > 0L && game.id in installedGameIds) return true
+        val normalized = game.url.trim().lowercase().trimEnd('/')
+        return normalized.isNotBlank() && normalized in installedGameUrls
+    }
+
+    fun isOwned(game: GameSummary): Boolean {
+        if (game.id > 0L && game.id in ownedGameIds) return true
+        val normalized = game.url.trim().lowercase().trimEnd('/')
+        return normalized.isNotBlank() && normalized in ownedGameUrls
+    }
+}
 
 sealed interface BrowseUiEvent {
     data object Refresh : BrowseUiEvent
@@ -52,6 +70,8 @@ sealed interface BrowseUiEvent {
 @HiltViewModel
 class BrowseViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
+    private val libraryRepository: LibraryRepository,
+    private val tokenStore: EncryptedAuthTokenStore,
     private val userPreferencesStore: UserPreferencesStore
 ) : ViewModel() {
 
@@ -63,6 +83,37 @@ class BrowseViewModel @Inject constructor(
     private var hasInitialized = false
 
     init {
+        viewModelScope.launch {
+            libraryRepository.observeInstalledGames().collect { installed ->
+                _uiState.update { state ->
+                    state.copy(
+                        installedGameIds = installed.map { it.gameId }.filter { it > 0L }.toSet(),
+                        installedGameUrls = installed.map { it.gameUrl.trim().lowercase().trimEnd('/') }
+                            .filter { it.isNotBlank() }
+                            .toSet()
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            libraryRepository.ownedGamesFlow.collect { owned ->
+                _uiState.update { state ->
+                    state.copy(
+                        ownedGameIds = owned.gameIds,
+                        ownedGameUrls = owned.normalizedUrls
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            tokenStore.tokensFlow.collect { tokens ->
+                if (tokens.isAuthenticated) {
+                    libraryRepository.ensureOwnedKeysLoaded()
+                } else {
+                    libraryRepository.clearOwnedKeysCache()
+                }
+            }
+        }
         viewModelScope.launch {
             combine(
                 userPreferencesStore.allowNsfwContent,
