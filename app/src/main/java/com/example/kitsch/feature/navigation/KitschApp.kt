@@ -114,29 +114,33 @@ fun KitschApp(
     }
     val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>(directive = directive)
 
-    val openUnknownSourcesSettings: () -> Unit = {
-        val manageIntent = Intent(
-            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-            "package:${context.packageName}".toUri()
-        ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(manageIntent) }.onFailure {
-            val detailsIntent = Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+    val openUnknownSourcesSettings: () -> Unit = remember(context) {
+        {
+            val manageIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 "package:${context.packageName}".toUri()
             ).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { context.startActivity(detailsIntent) }
+            runCatching { context.startActivity(manageIntent) }.onFailure {
+                val detailsIntent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    "package:${context.packageName}".toUri()
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(detailsIntent) }
+            }
         }
     }
 
-    val launchPackage: (String) -> Unit = { packageName ->
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
-        if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(launchIntent)
+    val launchPackage: (String) -> Unit = remember(context) {
+        { packageName ->
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launchIntent)
+            }
         }
     }
 

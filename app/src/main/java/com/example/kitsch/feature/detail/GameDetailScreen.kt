@@ -489,7 +489,7 @@ fun GameDetailScreen(
                                                 if (currentInstall.progress != null) {
                                                     val smoothProgress by animateFloatAsState(
                                                         targetValue = currentInstall.progress,
-                                                        animationSpec = tween(durationMillis = 180, easing = LinearEasing),
+                                                        animationSpec = tween(durationMillis = 450, easing = LinearEasing),
                                                         label = "detailDownloadProgress"
                                                     )
                                                     LinearWavyProgressIndicator(

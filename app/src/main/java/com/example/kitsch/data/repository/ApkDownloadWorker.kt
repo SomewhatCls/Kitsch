@@ -367,7 +367,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                     downloadedBytes += read
 
                     val now = System.currentTimeMillis()
-                    if (now - lastDbUpdateMs >= 150L) {
+                    if (now - lastDbUpdateMs >= 450L) {
                         lastDbUpdateMs = now
                         downloadTaskDao.updateProgress(
                             workId = workId,

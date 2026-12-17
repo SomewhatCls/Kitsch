@@ -39,6 +39,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.example.kitsch.core.database.DownloadTaskEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -138,7 +141,18 @@ private fun DownloadTaskCard(
     onRemove: () -> Unit
 ) {
     val isActive = task.status == "QUEUED" || task.status == "RESOLVING" || task.status == "DOWNLOADING"
-    val apkExists = !task.apkFilePath.isNullOrBlank() && File(task.apkFilePath).exists()
+    val apkExists by produceState(
+        initialValue = false,
+        key1 = task.apkFilePath,
+        key2 = task.status
+    ) {
+        val path = task.apkFilePath
+        value = if (path.isNullOrBlank()) {
+            false
+        } else {
+            withContext(Dispatchers.IO) { File(path).exists() }
+        }
+    }
 
     Card(
         shape = RoundedCornerShape(24.dp),
@@ -212,7 +226,7 @@ private fun DownloadTaskCard(
                 if (progress != null) {
                     val smoothProgress by animateFloatAsState(
                         targetValue = progress,
-                        animationSpec = tween(durationMillis = 180, easing = LinearEasing),
+                        animationSpec = tween(durationMillis = 450, easing = LinearEasing),
                         label = "downloadsListProgress"
                     )
                     LinearWavyProgressIndicator(
