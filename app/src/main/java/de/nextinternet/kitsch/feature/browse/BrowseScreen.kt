@@ -182,7 +182,7 @@ fun BrowseScreen(
 
     val showScrollToTop by remember(activeGridState) {
         derivedStateOf {
-            activeGridState.firstVisibleItemIndex > 1 || activeGridState.firstVisibleItemScrollOffset > 300
+            activeGridState.firstVisibleItemIndex > 0 || activeGridState.firstVisibleItemScrollOffset > 300
         }
     }
 

@@ -224,7 +224,7 @@ fun LibraryScreen(
     }
     val showScrollToTop by remember(activeListState) {
         derivedStateOf {
-            activeListState.firstVisibleItemIndex > 1 || activeListState.firstVisibleItemScrollOffset > 300
+            activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 300
         }
     }
     val scrollToTopSmooth: (LazyListState) -> Unit = { targetListState ->
@@ -417,12 +417,6 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            LibrarySortFloatingPill(
-                                selectedSort = uiState.selectedSort,
-                                sortAscending = uiState.sortAscending,
-                                onSelectSort = { viewModel.onEvent(LibraryUiEvent.SelectSort(it)) },
-                                onToggleDirection = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) }
-                            )
                             AnimatedVisibility(
                                 visible = showScrollToTop,
                                 enter = scaleIn() + fadeIn(),
@@ -439,6 +433,12 @@ fun LibraryScreen(
                                     )
                                 }
                             }
+                            LibrarySortFloatingPill(
+                                selectedSort = uiState.selectedSort,
+                                sortAscending = uiState.sortAscending,
+                                onSelectSort = { viewModel.onEvent(LibraryUiEvent.SelectSort(it)) },
+                                onToggleDirection = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) }
+                            )
                         }
                     }
                 }
@@ -1586,7 +1586,7 @@ private fun LibrarySortFloatingPill(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.height(52.dp)
+                modifier = Modifier.height(56.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
