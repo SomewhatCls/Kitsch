@@ -84,7 +84,13 @@ fun KitschApp(
         AppThemeMode.DARK -> true
     }
 
-    val topLevelBackStack = remember { TopLevelBackStack<NavKey>(KitschNavKey.Browse) }
+    val topLevelBackStack = remember {
+        TopLevelBackStack<NavKey>(KitschNavKey.Browse).apply {
+            if (openDownloadsSignal > 0) {
+                selectTopLevel(KitschNavKey.Downloads)
+            }
+        }
+    }
     var pendingBrowseTag by remember { mutableStateOf<String?>(null) }
     var pendingBrowseReset by remember { mutableStateOf(false) }
     val gamePageThemes = remember { mutableStateMapOf<String, GamePageTheme?>() }

@@ -54,7 +54,7 @@ class DownloadNotificationManager @Inject constructor(
         ensureChannels()
         val openDownloadsIntent = Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN_DOWNLOADS
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val contentIntent = PendingIntent.getActivity(
             context,
@@ -131,9 +131,7 @@ class DownloadNotificationManager @Inject constructor(
 
             val installIntent = Intent(context, MainActivity::class.java).apply {
                 action = ACTION_INSTALL_DOWNLOADED_APK
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(EXTRA_WORK_ID, workId)
                 putExtra(EXTRA_GAME_ID, gameId)
                 putExtra(EXTRA_GAME_URL, gameUrl)
