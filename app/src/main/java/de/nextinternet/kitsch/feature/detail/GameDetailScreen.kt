@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -395,7 +396,9 @@ fun GameDetailScreen(
                                             }
                                         }
                                     }
-                                    uiState.downloadSizeBytes?.let { bytes ->
+                                    val isShowingInstalledSize = uiState.installedSizeBytes != null
+                                    val displaySizeBytes = uiState.installedSizeBytes ?: uiState.downloadSizeBytes
+                                    displaySizeBytes?.let { bytes ->
                                         Surface(
                                             color = MaterialTheme.colorScheme.secondaryContainer,
                                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -408,7 +411,11 @@ fun GameDetailScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Download,
+                                                    imageVector = if (isShowingInstalledSize) {
+                                                        Icons.Default.Storage
+                                                    } else {
+                                                        Icons.Default.Download
+                                                    },
                                                     contentDescription = null,
                                                     modifier = Modifier.size(16.dp)
                                                 )

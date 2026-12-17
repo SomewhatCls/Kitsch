@@ -18,6 +18,7 @@ import de.nextinternet.kitsch.domain.model.GameDetail
 import de.nextinternet.kitsch.domain.model.GameUpload
 import de.nextinternet.kitsch.domain.model.InstallState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
@@ -55,6 +57,7 @@ data class GameDetailUiState(
     val errorMessage: String? = null,
     val installState: InstallState = InstallState.Checking,
     val downloadSizeBytes: Long? = null,
+    val installedSizeBytes: Long? = null,
     val isAuthenticated: Boolean = false,
     val collections: List<CollectionSummary> = emptyList(),
     val isLoadingCollections: Boolean = false,
@@ -229,7 +232,9 @@ class GameDetailViewModel @Inject constructor(
                     fallbackCoverUrl = coverUrl,
                     isLoading = true,
                     errorMessage = null,
-                    installState = InstallState.Checking
+                    installState = InstallState.Checking,
+                    downloadSizeBytes = null,
+                    installedSizeBytes = null
                 )
             }
             gameDetailRepository.getGameDetail(
@@ -337,10 +342,16 @@ class GameDetailViewModel @Inject constructor(
         )
         val sizeBytes = cachedUploads.firstOrNull()?.sizeBytes?.takeIf { it > 0L }
             ?: task?.totalBytes?.takeIf { it > 0L }
+        val installedBytes = installed?.let {
+            withContext(Dispatchers.IO) {
+                libraryRepository.getInstalledPackageSizeBytes(it.packageName)
+            }.takeIf { bytes -> bytes > 0L }
+        }
         _uiState.update {
             it.copy(
                 installState = resolved,
-                downloadSizeBytes = sizeBytes
+                downloadSizeBytes = sizeBytes,
+                installedSizeBytes = installedBytes
             )
         }
     }

@@ -380,12 +380,37 @@ class LibraryRepository @Inject constructor(
     fun getInstalledPackageSizeBytes(packageName: String): Long {
         return runCatching {
             val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
-            val apkPaths = LinkedHashSet<String>()
-            appInfo.publicSourceDir?.takeIf { it.isNotBlank() }?.let { apkPaths.add(it) }
-            appInfo.sourceDir?.takeIf { it.isNotBlank() }?.let { apkPaths.add(it) }
-            appInfo.splitPublicSourceDirs?.forEach { if (it.isNotBlank()) apkPaths.add(it) }
-            appInfo.splitSourceDirs?.forEach { if (it.isNotBlank()) apkPaths.add(it) }
-            apkPaths.sumOf { path -> File(path).takeIf { it.exists() }?.length() ?: 0L }
+            val countedPaths = LinkedHashSet<String>()
+            var totalBytes = 0L
+
+            fun addFile(file: File) {
+                if (!file.exists() || !file.isFile) return
+                val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+                if (countedPaths.add(key)) {
+                    totalBytes += file.length()
+                }
+            }
+
+            fun addDirectoryRecursive(dir: File?) {
+                if (dir == null || !dir.exists() || !dir.isDirectory) return
+                dir.listFiles()?.forEach { child ->
+                    if (child.isDirectory) {
+                        addDirectoryRecursive(child)
+                    } else {
+                        addFile(child)
+                    }
+                }
+            }
+
+            appInfo.publicSourceDir?.takeIf { it.isNotBlank() }?.let { addFile(File(it)) }
+            appInfo.sourceDir?.takeIf { it.isNotBlank() }?.let { addFile(File(it)) }
+            appInfo.splitPublicSourceDirs?.forEach { if (it.isNotBlank()) addFile(File(it)) }
+            appInfo.splitSourceDirs?.forEach { if (it.isNotBlank()) addFile(File(it)) }
+            appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() }?.let { addDirectoryRecursive(File(it)) }
+            appInfo.sourceDir?.takeIf { it.isNotBlank() }?.let { src ->
+                addDirectoryRecursive(File(File(src).parentFile, "oat"))
+            }
+            totalBytes
         }.getOrDefault(0L)
     }
 
