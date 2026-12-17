@@ -87,10 +87,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -134,8 +140,10 @@ fun BrowseScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val orientation = LocalConfiguration.current.orientation
+    var searchFocusEnabled by remember { mutableStateOf(false) }
 
     LaunchedEffect(orientation) {
+        searchFocusEnabled = false
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
     }
@@ -326,11 +334,21 @@ fun BrowseScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial
+                            )
+                            searchFocusEnabled = true
+                        }
+                    }
             ) {
                 SearchBarDefaults.InputField(
                     textFieldState = searchFieldState,
                     searchBarState = searchBarState,
                     onSearch = {
+                        searchFocusEnabled = false
                         focusManager.clearFocus()
                         keyboardController?.hide()
                         viewModel.onEvent(BrowseUiEvent.SearchQueryChanged(it))
@@ -344,7 +362,14 @@ fun BrowseScreen(
                                     Icon(Icons.Default.Close, contentDescription = "Clear search")
                                 }
                             }
-                            IconButton(onClick = { viewModel.onEvent(BrowseUiEvent.OpenTagSheet) }) {
+                            IconButton(
+                                onClick = {
+                                    searchFocusEnabled = false
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                    viewModel.onEvent(BrowseUiEvent.OpenTagSheet)
+                                }
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Tune,
                                     contentDescription = "Filter games",
@@ -357,7 +382,14 @@ fun BrowseScreen(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusProperties { canFocus = searchFocusEnabled }
+                        .onFocusChanged { focusState ->
+                            if (!focusState.isFocused) {
+                                searchFocusEnabled = false
+                            }
+                        }
                 )
             }
 

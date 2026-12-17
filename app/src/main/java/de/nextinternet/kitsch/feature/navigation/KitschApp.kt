@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -161,10 +162,13 @@ fun KitschApp(
         }
     }
 
+    val configuration = LocalConfiguration.current
+    val isLargeScreen = configuration.smallestScreenWidthDp >= 600
     val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
-    val directive = remember(windowAdaptiveInfo) {
-        calculatePaneScaffoldDirective(windowAdaptiveInfo)
+    val directive = remember(windowAdaptiveInfo, isLargeScreen) {
+        val base = calculatePaneScaffoldDirective(windowAdaptiveInfo)
             .copy(horizontalPartitionSpacerSize = 0.dp)
+        if (isLargeScreen) base else base.copy(maxHorizontalPartitions = 1)
     }
     val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>(directive = directive)
 
@@ -282,7 +286,7 @@ fun KitschApp(
                     rememberSaveableStateHolderNavEntryDecorator(),
                     rememberViewModelStoreNavEntryDecorator()
                 ),
-                sceneStrategies = listOf(listDetailStrategy),
+                sceneStrategies = if (isLargeScreen) listOf(listDetailStrategy) else emptyList(),
                 transitionSpec = {
                     val isDetailTransition =
                         targetState.entries.lastOrNull()?.contentKey is KitschNavKey.Detail ||

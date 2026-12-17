@@ -24,6 +24,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -134,6 +136,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -142,6 +146,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -236,7 +242,10 @@ fun LibraryScreen(
         }
     }
 
+    var searchFocusEnabled by remember { mutableStateOf(false) }
+
     LaunchedEffect(orientation) {
+        searchFocusEnabled = false
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
     }
@@ -494,11 +503,21 @@ fun LibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                searchFocusEnabled = true
+                            }
+                        }
                 ) {
                     SearchBarDefaults.InputField(
                         textFieldState = searchFieldState,
                         searchBarState = searchBarState,
                         onSearch = {
+                            searchFocusEnabled = false
                             focusManager.clearFocus()
                             keyboardController?.hide()
                             viewModel.onEvent(LibraryUiEvent.SearchQueryChanged(it))
@@ -514,6 +533,7 @@ fun LibraryScreen(
                                 }
                                 IconButton(
                                     onClick = {
+                                        searchFocusEnabled = false
                                         focusManager.clearFocus()
                                         keyboardController?.hide()
                                         viewModel.onEvent(LibraryUiEvent.OpenFilterSheet)
@@ -531,7 +551,14 @@ fun LibraryScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusProperties { canFocus = searchFocusEnabled }
+                            .onFocusChanged { focusState ->
+                                if (!focusState.isFocused) {
+                                    searchFocusEnabled = false
+                                }
+                            }
                     )
                 }
 
