@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.provider.Settings
 import androidx.core.net.toUri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +59,7 @@ import com.example.kitsch.feature.browse.BrowseScreen
 import com.example.kitsch.feature.detail.GameDetailScreen
 import com.example.kitsch.feature.downloads.DownloadsScreen
 import com.example.kitsch.feature.library.LibraryScreen
+import com.example.kitsch.feature.onboarding.PermissionsOnboardingScreen
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
@@ -68,6 +71,7 @@ fun KitschApp(
     val view = LocalView.current
     val systemDark = isSystemInDarkTheme()
     val preferences by themeViewModel.preferences.collectAsStateWithLifecycle()
+    val isPreferencesLoaded by themeViewModel.isPreferencesLoaded.collectAsStateWithLifecycle()
     val appUpdateState by themeViewModel.appUpdateState.collectAsStateWithLifecycle()
     val showUpdateDialog by themeViewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -85,8 +89,21 @@ fun KitschApp(
     var pendingBrowseReset by remember { mutableStateOf(false) }
     val gamePageThemes = remember { mutableStateMapOf<String, GamePageTheme?>() }
 
-    LaunchedEffect(Unit) {
-        themeViewModel.checkForAppUpdatesOnStartup()
+    var onboardingActive by rememberSaveable { mutableStateOf(false) }
+    val needsOnboarding = isPreferencesLoaded && (
+        onboardingActive || themeViewModel.shouldShowPermissionsOnboarding(preferences)
+    )
+
+    LaunchedEffect(isPreferencesLoaded, needsOnboarding, preferences.completedPermissionsVersion) {
+        if (!isPreferencesLoaded) return@LaunchedEffect
+        if (needsOnboarding) {
+            onboardingActive = true
+        } else {
+            if (preferences.completedPermissionsVersion < com.example.kitsch.data.settings.UserPreferences.CURRENT_PERMISSIONS_ONBOARDING_VERSION) {
+                themeViewModel.completeOnboarding()
+            }
+            themeViewModel.checkForAppUpdatesOnStartup()
+        }
     }
 
     DisposableEffect(lifecycleOwner, showUpdateDialog) {
@@ -167,6 +184,27 @@ fun KitschApp(
                 context.startActivity(launchIntent)
             }
         }
+    }
+
+    if (!isPreferencesLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+        )
+        return
+    }
+
+    if (needsOnboarding) {
+        PermissionsOnboardingScreen(
+            canInstallUnknownAppsProvider = { themeViewModel.canRequestPackageInstalls() },
+            onRequestUnknownSources = openUnknownSourcesSettings,
+            onComplete = {
+                onboardingActive = false
+                themeViewModel.completeOnboarding()
+            }
+        )
+        return
     }
 
     MaterialExpressiveTheme(

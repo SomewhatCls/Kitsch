@@ -38,8 +38,18 @@ data class UserPreferences(
     val downloadOnWifiOnly: Boolean = false,
     val deleteApkAfterInstall: Boolean = true,
     val checkForAppUpdatesOnStartup: Boolean = true,
-    val skippedAppUpdateVersion: String? = null
-)
+    val skippedAppUpdateVersion: String? = null,
+    val hasCompletedOnboarding: Boolean = false,
+    val completedPermissionsVersion: Int = 0
+) {
+    companion object {
+        /**
+         * Bump this version whenever a future release introduces new permissions
+         * that require re-running the permissions onboarding walkthrough.
+         */
+        const val CURRENT_PERMISSIONS_ONBOARDING_VERSION = 1
+    }
+}
 
 private class UserPreferencesSerializer(
     private val json: Json
@@ -112,5 +122,17 @@ class UserPreferencesStore @Inject constructor(
 
     suspend fun setSkippedAppUpdateVersion(version: String?) {
         dataStore.updateData { it.copy(skippedAppUpdateVersion = version) }
+    }
+
+    suspend fun setHasCompletedOnboarding(
+        completed: Boolean,
+        permissionsVersion: Int = UserPreferences.CURRENT_PERMISSIONS_ONBOARDING_VERSION
+    ) {
+        dataStore.updateData {
+            it.copy(
+                hasCompletedOnboarding = completed,
+                completedPermissionsVersion = if (completed) permissionsVersion else 0
+            )
+        }
     }
 }
