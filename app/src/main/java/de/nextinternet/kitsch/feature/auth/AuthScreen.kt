@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixOff
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -508,6 +509,18 @@ fun AuthScreen(
                                 viewModel.onEvent(AuthUiEvent.SetAllowNsfwContent(false))
                             }
                         }
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                    SettingsSwitchRow(
+                        icon = Icons.Default.AutoFixOff,
+                        title = "No generative AI only",
+                        subtitle = "Only show games declared as made without generative AI",
+                        checked = prefs.noAiOnly,
+                        onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetNoAiOnly(it)) }
                     )
                 }
             }

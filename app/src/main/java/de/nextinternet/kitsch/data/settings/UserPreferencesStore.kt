@@ -37,6 +37,7 @@ data class UserPreferences(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val useDynamicColor: Boolean = true,
     val allowNsfwContent: Boolean = false,
+    val noAiOnly: Boolean = false,
     val downloadOnWifiOnly: Boolean = false,
     val deleteApkAfterInstall: Boolean = true,
     val checkForAppUpdatesOnStartup: Boolean = true,
@@ -95,6 +96,8 @@ class UserPreferencesStore @Inject constructor(
 
     val allowNsfwContent: Flow<Boolean> = dataStore.data.map { it.allowNsfwContent }
 
+    val noAiOnly: Flow<Boolean> = dataStore.data.map { it.noAiOnly }
+
     suspend fun currentPreferences(): UserPreferences = dataStore.data.first()
 
     suspend fun setGamePageRecoloring(enabled: Boolean) {
@@ -119,6 +122,10 @@ class UserPreferencesStore @Inject constructor(
 
     suspend fun setAllowNsfwContent(enabled: Boolean) {
         dataStore.updateData { it.copy(allowNsfwContent = enabled) }
+    }
+
+    suspend fun setNoAiOnly(enabled: Boolean) {
+        dataStore.updateData { it.copy(noAiOnly = enabled) }
     }
 
     suspend fun setDownloadOnWifiOnly(enabled: Boolean) {

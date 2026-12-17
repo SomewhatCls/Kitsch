@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -43,6 +44,7 @@ data class BrowseUiState(
     val selectedTags: List<String> = emptyList(),
     val priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL,
     val allowNsfwContent: Boolean = false,
+    val noAiOnly: Boolean = false,
     val searchQuery: String = "",
     val isSearching: Boolean = false,
     val isLoading: Boolean = false,
@@ -139,11 +141,17 @@ class BrowseViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            userPreferencesStore.allowNsfwContent
+            combine(
+                userPreferencesStore.allowNsfwContent,
+                userPreferencesStore.noAiOnly
+            ) { allowNsfw, noAiOnly -> allowNsfw to noAiOnly }
                 .distinctUntilChanged()
-                .collect { allowNsfw ->
+                .collect { (allowNsfw, noAiOnly) ->
                     val current = _uiState.value
-                    val changed = hasInitialized && current.allowNsfwContent != allowNsfw
+                    val changed = hasInitialized && (
+                        current.allowNsfwContent != allowNsfw ||
+                            current.noAiOnly != noAiOnly
+                        )
                     if (changed) {
                         categoryLoadJobs.values.forEach { it.cancel() }
                         categoryLoadJobs.clear()
@@ -156,6 +164,7 @@ class BrowseViewModel @Inject constructor(
                         }
                         state.copy(
                             allowNsfwContent = allowNsfw,
+                            noAiOnly = noAiOnly,
                             selectedTags = cleanedTags,
                             categoryFeeds = if (changed) emptyMap() else state.categoryFeeds
                         )
@@ -330,6 +339,7 @@ class BrowseViewModel @Inject constructor(
         categoryLoadJobs[sort]?.cancel()
         categoryLoadJobs[sort] = viewModelScope.launch {
             val allowNsfw = _uiState.value.allowNsfwContent
+            val noAiOnly = _uiState.value.noAiOnly
             updateCategoryFeed(sort) { feed ->
                 feed.copy(
                     games = if (isRefresh) feed.games else emptyList(),
@@ -344,7 +354,8 @@ class BrowseViewModel @Inject constructor(
                 sort = sort,
                 tagSlugs = emptyList(),
                 page = 1,
-                allowNsfw = allowNsfw
+                allowNsfw = allowNsfw,
+                noAiOnly = noAiOnly
             )
             result.onSuccess { items ->
                 val uniqueItems = items.distinctBy { it.url }
@@ -376,13 +387,15 @@ class BrowseViewModel @Inject constructor(
         if (feed.isLoading || feed.isRefreshing || feed.isLoadingMore || !feed.hasMorePages) return
         val nextPage = feed.currentPage + 1
         val allowNsfw = _uiState.value.allowNsfwContent
+        val noAiOnly = _uiState.value.noAiOnly
         viewModelScope.launch {
             updateCategoryFeed(sort) { it.copy(isLoadingMore = true) }
             val result = catalogRepository.fetchBrowsePage(
                 sort = sort,
                 tagSlugs = emptyList(),
                 page = nextPage,
-                allowNsfw = allowNsfw
+                allowNsfw = allowNsfw,
+                noAiOnly = noAiOnly
             )
             result.onSuccess { newItems ->
                 updateCategoryFeed(sort) { current ->
@@ -430,7 +443,8 @@ class BrowseViewModel @Inject constructor(
                     tagSlugs = state.selectedTags,
                     page = 1,
                     allowNsfw = state.allowNsfwContent,
-                    priceFilter = state.priceFilter
+                    priceFilter = state.priceFilter,
+                    noAiOnly = state.noAiOnly
                 )
             }
             result.onSuccess { items ->
@@ -477,7 +491,8 @@ class BrowseViewModel @Inject constructor(
                     tagSlugs = state.selectedTags,
                     page = nextPage,
                     allowNsfw = state.allowNsfwContent,
-                    priceFilter = state.priceFilter
+                    priceFilter = state.priceFilter,
+                    noAiOnly = state.noAiOnly
                 )
             }
             result.onSuccess { newItems ->

@@ -16,7 +16,8 @@ class RssCatalogParser @Inject constructor() {
         tagSlugs: List<String> = emptyList(),
         page: Int = 1,
         nsfwOnly: Boolean = false,
-        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL
+        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL,
+        noAiOnly: Boolean = false
     ): String {
         val rawCleanTags = tagSlugs
             .asSequence()
@@ -29,10 +30,16 @@ class RssCatalogParser @Inject constructor() {
         val nsfwSegment = if (wantsNsfw) "/nsfw" else ""
         val priceSegment = priceFilter.pathSegment
 
-        // Guardrail: Never combine /top-rated/ (or any sort segment) with /tag-{slug}
+        // Guardrail: Never combine /top-rated/ (or any sort segment) with arbitrary /tag-{slug}
         // itch.io returns HTTP 403 for /top-rated/ + /tag-{slug}.
+        // Exception: /tag-no-ai is a first-class disclosure filter supported alongside all sorts.
         val path = if (cleanTags.isNotEmpty()) {
-            val tagPath = cleanTags.joinToString("/") { "tag-$it" }
+            val effectiveTags = if (noAiOnly && "no-ai" !in cleanTags) {
+                listOf("no-ai") + cleanTags
+            } else {
+                cleanTags
+            }
+            val tagPath = effectiveTags.joinToString("/") { "tag-$it" }
             val pricePrefix = if (priceSegment != null) "$priceSegment/" else ""
             "https://itch.io/games/${pricePrefix}platform-android/$tagPath$nsfwSegment.xml"
         } else {
@@ -57,7 +64,8 @@ class RssCatalogParser @Inject constructor() {
                 }
             }
             val prefix = if (segments.isNotEmpty()) "${segments.joinToString("/")}/" else ""
-            "https://itch.io/games/${prefix}platform-android$nsfwSegment.xml"
+            val noAiSegment = if (noAiOnly) "/tag-no-ai" else ""
+            "https://itch.io/games/${prefix}platform-android$noAiSegment$nsfwSegment.xml"
         }
         return if (page > 1) "$path?page=$page" else path
     }
@@ -67,13 +75,15 @@ class RssCatalogParser @Inject constructor() {
         tagSlug: String?,
         page: Int = 1,
         nsfwOnly: Boolean = false,
-        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL
+        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL,
+        noAiOnly: Boolean = false
     ): String = buildFeedUrl(
         sort = sort,
         tagSlugs = listOfNotNull(tagSlug),
         page = page,
         nsfwOnly = nsfwOnly,
-        priceFilter = priceFilter
+        priceFilter = priceFilter,
+        noAiOnly = noAiOnly
     )
 
     fun parseFeed(xmlContent: String): List<GameSummary> {

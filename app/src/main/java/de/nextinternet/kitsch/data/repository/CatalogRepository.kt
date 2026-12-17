@@ -29,7 +29,8 @@ class CatalogRepository @Inject constructor(
         tagSlugs: List<String> = emptyList(),
         page: Int = 1,
         allowNsfw: Boolean = false,
-        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL
+        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL,
+        noAiOnly: Boolean = false
     ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
         runCatching {
             val normalizedTags = if (allowNsfw) {
@@ -45,7 +46,8 @@ class CatalogRepository @Inject constructor(
                     tagSlugs = normalizedTags,
                     page = page,
                     nsfwOnly = explicitNsfwTag,
-                    priceFilter = priceFilter
+                    priceFilter = priceFilter,
+                    noAiOnly = noAiOnly
                 )
                 fetchAndParseRss(url)
             } else {
@@ -57,7 +59,8 @@ class CatalogRepository @Inject constructor(
                             tagSlugs = normalizedTags,
                             page = page,
                             nsfwOnly = false,
-                            priceFilter = priceFilter
+                            priceFilter = priceFilter,
+                            noAiOnly = noAiOnly
                         )
                         fetchAndParseRss(url)
                     }
@@ -68,7 +71,8 @@ class CatalogRepository @Inject constructor(
                                 tagSlugs = normalizedTags,
                                 page = page,
                                 nsfwOnly = true,
-                                priceFilter = priceFilter
+                                priceFilter = priceFilter,
+                                noAiOnly = noAiOnly
                             )
                             fetchAndParseRss(url)
                         }.getOrDefault(emptyList())

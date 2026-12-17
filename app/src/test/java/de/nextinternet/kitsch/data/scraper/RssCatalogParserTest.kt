@@ -107,6 +107,40 @@ class RssCatalogParserTest {
     }
 
     @Test
+    fun `buildFeedUrl appends tag-no-ai when noAiOnly is enabled`() {
+        assertEquals(
+            "https://itch.io/games/platform-android/tag-no-ai.xml",
+            parser.buildFeedUrl(sort = BrowseSort.POPULAR, noAiOnly = true)
+        )
+        assertEquals(
+            "https://itch.io/games/top-rated/platform-android/tag-no-ai/nsfw.xml?page=2",
+            parser.buildFeedUrl(
+                sort = BrowseSort.TOP_RATED,
+                page = 2,
+                nsfwOnly = true,
+                noAiOnly = true
+            )
+        )
+        assertEquals(
+            "https://itch.io/games/free/platform-android/tag-no-ai/tag-horror.xml",
+            parser.buildFeedUrl(
+                sort = BrowseSort.POPULAR,
+                tagSlugs = listOf("horror"),
+                priceFilter = BrowsePriceFilter.FREE,
+                noAiOnly = true
+            )
+        )
+        assertEquals(
+            "https://itch.io/games/platform-android/tag-no-ai/tag-rpg.xml",
+            parser.buildFeedUrl(
+                sort = BrowseSort.POPULAR,
+                tagSlugs = listOf("no-ai", "rpg"),
+                noAiOnly = true
+            )
+        )
+    }
+
+    @Test
     fun `parseFeed parses 36 items with sanitized titles, prices, and cover urls`() {
         val xml = buildSample36ItemFeed()
         val games = parser.parseFeed(xml)
