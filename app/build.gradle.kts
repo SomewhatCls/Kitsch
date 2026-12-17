@@ -30,7 +30,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.kitsch"
+        applicationId = "de.nextinternet.kitsch"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

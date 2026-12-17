@@ -110,7 +110,7 @@ class InstallResultReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_INSTALL_RESULT = "com.example.kitsch.ACTION_INSTALL_RESULT"
+        const val ACTION_INSTALL_RESULT = "de.nextinternet.kitsch.ACTION_INSTALL_RESULT"
         const val EXTRA_GAME_ID = "extra_game_id"
         const val EXTRA_GAME_URL = "extra_game_url"
         const val EXTRA_TITLE = "extra_title"

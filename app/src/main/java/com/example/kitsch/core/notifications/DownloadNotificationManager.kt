@@ -182,8 +182,8 @@ class DownloadNotificationManager @Inject constructor(
         const val PROGRESS_CHANNEL_ID = "kitsch_downloads"
         const val COMPLETE_CHANNEL_ID = "kitsch_download_complete"
 
-        const val ACTION_OPEN_DOWNLOADS = "com.example.kitsch.ACTION_OPEN_DOWNLOADS"
-        const val ACTION_INSTALL_DOWNLOADED_APK = "com.example.kitsch.ACTION_INSTALL_DOWNLOADED_APK"
+        const val ACTION_OPEN_DOWNLOADS = "de.nextinternet.kitsch.ACTION_OPEN_DOWNLOADS"
+        const val ACTION_INSTALL_DOWNLOADED_APK = "de.nextinternet.kitsch.ACTION_INSTALL_DOWNLOADED_APK"
 
         const val EXTRA_WORK_ID = "extra_notif_work_id"
         const val EXTRA_GAME_ID = "extra_notif_game_id"
