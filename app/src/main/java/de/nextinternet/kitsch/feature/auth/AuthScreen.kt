@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CleaningServices
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -453,11 +453,11 @@ fun AuthScreen(
                         modifier = Modifier.padding(horizontal = 20.dp)
                     )
                     SettingsSwitchRow(
-                        icon = Icons.Default.ViewAgenda,
-                        title = "Expanded library view",
-                        subtitle = "Larger game cards with quick actions",
-                        checked = prefs.expandedLibraryView,
-                        onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetExpandedLibraryView(it)) }
+                        icon = Icons.AutoMirrored.Filled.ViewList,
+                        title = "Compact library view",
+                        subtitle = "Smaller game cards without quick actions",
+                        checked = prefs.compactLibraryView,
+                        onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetCompactLibraryView(it)) }
                     )
                 }
             }

@@ -48,7 +48,7 @@ data class LibraryUiState(
     val collectionGames: List<GameSummary> = emptyList(),
     val installedGames: List<InstalledGameItem> = emptyList(),
     val selectedPackageNames: Set<String> = emptySet(),
-    val expandedLibraryView: Boolean = false,
+    val expandedLibraryView: Boolean = true,
     val checkingUpdateGameIds: Set<Long> = emptySet(),
     val availableUpdates: Map<Long, AvailableGameUpdate> = emptyMap(),
     val activeUpdateTasks: Map<Long, DownloadTaskEntity> = emptyMap(),
@@ -110,7 +110,7 @@ class LibraryViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             userPreferencesStore.preferences.collect { prefs ->
-                _uiState.update { it.copy(expandedLibraryView = prefs.expandedLibraryView) }
+                _uiState.update { it.copy(expandedLibraryView = !prefs.compactLibraryView) }
             }
         }
         viewModelScope.launch {

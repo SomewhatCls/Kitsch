@@ -961,25 +961,26 @@ private fun InstalledGamesList(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FilledTonalButton(
-                                onClick = { onLaunchPackage(game.packageName) },
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            FilledTonalIconButton(
+                                onClick = { onDeleteGame(game) },
+                                enabled = !isUpdating,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                )
                             ) {
                                 Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Uninstall ${game.title}"
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Play", maxLines = 1)
                             }
 
                             when {
                                 readyApkExists && activeTask != null -> {
                                     Button(
                                         onClick = { onInstallTask(activeTask) },
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                        modifier = Modifier.weight(1.1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.InstallMobile,
@@ -998,8 +999,8 @@ private fun InstalledGamesList(
                                     Button(
                                         onClick = { onUpdateGame(game) },
                                         enabled = !isUpdating,
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                        modifier = Modifier.weight(1.1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.SystemUpdate,
@@ -1018,8 +1019,8 @@ private fun InstalledGamesList(
                                     OutlinedButton(
                                         onClick = { onCheckGameUpdate(game) },
                                         enabled = !isCheckingUpdate && !isUpdating,
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                        modifier = Modifier.weight(1.1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                                     ) {
                                         if (isCheckingUpdate) {
                                             CircularProgressIndicator(
@@ -1049,18 +1050,18 @@ private fun InstalledGamesList(
                                 }
                             }
 
-                            FilledTonalIconButton(
-                                onClick = { onDeleteGame(game) },
-                                enabled = !isUpdating,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                )
+                            FilledTonalButton(
+                                onClick = { onLaunchPackage(game.packageName) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.DeleteOutline,
-                                    contentDescription = "Uninstall ${game.title}"
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Play", maxLines = 1)
                             }
                         }
                     }
