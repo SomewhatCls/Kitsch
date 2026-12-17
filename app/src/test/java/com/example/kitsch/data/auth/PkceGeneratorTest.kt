@@ -48,6 +48,7 @@ class PkceGeneratorTest {
         assertTrue(url.contains("state=${session.state}"))
         assertTrue(url.contains("profile%3Ame"))
         assertTrue(url.contains("game%3Aview%3Auploads"))
+        assertFalse(url.contains("collection%3Aview"))
     }
 
     @Test
