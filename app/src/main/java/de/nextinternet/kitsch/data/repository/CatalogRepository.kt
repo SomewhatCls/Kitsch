@@ -3,6 +3,7 @@ package de.nextinternet.kitsch.data.repository
 import de.nextinternet.kitsch.data.api.ItchApiService
 import de.nextinternet.kitsch.data.auth.EncryptedAuthTokenStore
 import de.nextinternet.kitsch.data.scraper.RssCatalogParser
+import de.nextinternet.kitsch.domain.model.BrowsePriceFilter
 import de.nextinternet.kitsch.domain.model.BrowseSort
 import de.nextinternet.kitsch.domain.model.GameSummary
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +28,8 @@ class CatalogRepository @Inject constructor(
         sort: BrowseSort,
         tagSlugs: List<String> = emptyList(),
         page: Int = 1,
-        allowNsfw: Boolean = false
+        allowNsfw: Boolean = false,
+        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL
     ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
         runCatching {
             val normalizedTags = if (allowNsfw) {
@@ -42,7 +44,8 @@ class CatalogRepository @Inject constructor(
                     sort = sort,
                     tagSlugs = normalizedTags,
                     page = page,
-                    nsfwOnly = explicitNsfwTag
+                    nsfwOnly = explicitNsfwTag,
+                    priceFilter = priceFilter
                 )
                 fetchAndParseRss(url)
             } else {
@@ -53,7 +56,8 @@ class CatalogRepository @Inject constructor(
                             sort = sort,
                             tagSlugs = normalizedTags,
                             page = page,
-                            nsfwOnly = false
+                            nsfwOnly = false,
+                            priceFilter = priceFilter
                         )
                         fetchAndParseRss(url)
                     }
@@ -63,7 +67,8 @@ class CatalogRepository @Inject constructor(
                                 sort = sort,
                                 tagSlugs = normalizedTags,
                                 page = page,
-                                nsfwOnly = true
+                                nsfwOnly = true,
+                                priceFilter = priceFilter
                             )
                             fetchAndParseRss(url)
                         }.getOrDefault(emptyList())
@@ -111,7 +116,8 @@ class CatalogRepository @Inject constructor(
     suspend fun searchAndroidGames(
         query: String,
         page: Int = 1,
-        allowNsfw: Boolean = false
+        allowNsfw: Boolean = false,
+        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL
     ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext Result.success(emptyList())
@@ -120,7 +126,7 @@ class CatalogRepository @Inject constructor(
 
             // itch.io's HTML search supports server-side Android filtering via facets=p.android
             // (and &nsfw=1 for NSFW-tagged Android games). Page > 1 repeats page 1 on HTML search.
-            if (page == 1) {
+            val ranked = if (page == 1) {
                 coroutineScope {
                     val sfwHtmlDeferred = async {
                         fetchHtmlAndroidSearch(
@@ -167,7 +173,17 @@ class CatalogRepository @Inject constructor(
             } else {
                 emptyList()
             }
+            applyPriceFilter(ranked, priceFilter)
         }
+    }
+
+    private fun applyPriceFilter(
+        games: List<GameSummary>,
+        priceFilter: BrowsePriceFilter
+    ): List<GameSummary> = when (priceFilter) {
+        BrowsePriceFilter.ALL -> games
+        BrowsePriceFilter.FREE -> games.filter { it.isFree }
+        BrowsePriceFilter.PAID -> games.filter { !it.isFree }
     }
 
     private fun fetchHtmlAndroidSearch(

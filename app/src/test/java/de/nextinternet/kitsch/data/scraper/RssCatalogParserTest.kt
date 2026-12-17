@@ -1,5 +1,6 @@
 package de.nextinternet.kitsch.data.scraper
 
+import de.nextinternet.kitsch.domain.model.BrowsePriceFilter
 import de.nextinternet.kitsch.domain.model.BrowseSort
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +50,44 @@ class RssCatalogParserTest {
             page = 1
         )
         assertEquals("https://itch.io/games/platform-android/tag-visual-novel/nsfw.xml", nsfwTagUrl)
+    }
+
+    @Test
+    fun `buildFeedUrl includes price filter segment for free and paid`() {
+        assertEquals(
+            "https://itch.io/games/free/platform-android/tag-rpg.xml",
+            parser.buildFeedUrl(
+                sort = BrowseSort.POPULAR,
+                tagSlugs = listOf("rpg"),
+                priceFilter = BrowsePriceFilter.FREE
+            )
+        )
+        assertEquals(
+            "https://itch.io/games/store/platform-android/tag-rpg/nsfw.xml?page=2",
+            parser.buildFeedUrl(
+                sort = BrowseSort.POPULAR,
+                tagSlugs = listOf("rpg"),
+                page = 2,
+                nsfwOnly = true,
+                priceFilter = BrowsePriceFilter.PAID
+            )
+        )
+        assertEquals(
+            "https://itch.io/games/store/platform-android.xml",
+            parser.buildFeedUrl(
+                sort = BrowseSort.FREE,
+                tagSlugs = emptyList(),
+                priceFilter = BrowsePriceFilter.PAID
+            )
+        )
+        assertEquals(
+            "https://itch.io/games/newest/store/platform-android.xml",
+            parser.buildFeedUrl(
+                sort = BrowseSort.NEWEST,
+                tagSlugs = emptyList(),
+                priceFilter = BrowsePriceFilter.PAID
+            )
+        )
     }
 
     @Test

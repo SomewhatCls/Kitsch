@@ -6,6 +6,7 @@ import de.nextinternet.kitsch.data.auth.EncryptedAuthTokenStore
 import de.nextinternet.kitsch.data.repository.CatalogRepository
 import de.nextinternet.kitsch.data.repository.LibraryRepository
 import de.nextinternet.kitsch.data.settings.UserPreferencesStore
+import de.nextinternet.kitsch.domain.model.BrowsePriceFilter
 import de.nextinternet.kitsch.domain.model.BrowseSort
 import de.nextinternet.kitsch.domain.model.GameSummary
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -40,6 +41,7 @@ data class BrowseUiState(
     val ownedGameUrls: Set<String> = emptySet(),
     val selectedSort: BrowseSort = BrowseSort.POPULAR,
     val selectedTags: List<String> = emptyList(),
+    val priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL,
     val allowNsfwContent: Boolean = false,
     val searchQuery: String = "",
     val isSearching: Boolean = false,
@@ -51,6 +53,12 @@ data class BrowseUiState(
     val showTagSheet: Boolean = false,
     val errorMessage: String? = null
 ) {
+    val hasActiveFilters: Boolean
+        get() = selectedTags.isNotEmpty() || priceFilter != BrowsePriceFilter.ALL
+
+    val isCategoryMode: Boolean
+        get() = !isSearching && !hasActiveFilters
+
     fun feedFor(sort: BrowseSort): CategoryFeedState =
         categoryFeeds[sort] ?: CategoryFeedState()
 
@@ -71,6 +79,7 @@ sealed interface BrowseUiEvent {
     data object Refresh : BrowseUiEvent
     data class LoadNextPage(val sort: BrowseSort? = null) : BrowseUiEvent
     data class SelectSort(val sort: BrowseSort) : BrowseUiEvent
+    data class SelectPriceFilter(val priceFilter: BrowsePriceFilter) : BrowseUiEvent
     data class ToggleTag(val tagSlug: String) : BrowseUiEvent
     data class SetSingleTag(val tagSlug: String) : BrowseUiEvent
     data object ClearTags : BrowseUiEvent
@@ -153,7 +162,7 @@ class BrowseViewModel @Inject constructor(
                     if (!hasInitialized || changed) {
                         hasInitialized = true
                         val updated = _uiState.value
-                        if (updated.isSearching || updated.selectedTags.isNotEmpty()) {
+                        if (!updated.isCategoryMode) {
                             loadFilteredInitialPage(isRefresh = false)
                         } else {
                             loadCategoryInitialPage(updated.selectedSort, isRefresh = false)
@@ -167,7 +176,7 @@ class BrowseViewModel @Inject constructor(
         when (event) {
             BrowseUiEvent.Refresh -> {
                 val state = _uiState.value
-                if (state.isSearching || state.selectedTags.isNotEmpty()) {
+                if (!state.isCategoryMode) {
                     loadFilteredInitialPage(isRefresh = true)
                 } else {
                     loadCategoryInitialPage(state.selectedSort, isRefresh = true)
@@ -178,7 +187,7 @@ class BrowseViewModel @Inject constructor(
                 val targetSort = event.sort
                 if (targetSort != null) {
                     loadCategoryNextPage(targetSort)
-                } else if (!state.isSearching && state.selectedTags.isEmpty()) {
+                } else if (state.isCategoryMode) {
                     loadCategoryNextPage(state.selectedSort)
                 } else {
                     loadFilteredNextPage()
@@ -186,18 +195,30 @@ class BrowseViewModel @Inject constructor(
             }
             is BrowseUiEvent.SelectSort -> {
                 val state = _uiState.value
-                val leavingFiltered = state.selectedTags.isNotEmpty() || state.isSearching || state.searchQuery.isNotBlank()
+                val leavingFiltered = !state.isCategoryMode || state.searchQuery.isNotBlank()
                 if (state.selectedSort != event.sort || leavingFiltered) {
                     searchDebounceJob?.cancel()
                     _uiState.update {
                         it.copy(
                             selectedSort = event.sort,
                             selectedTags = emptyList(),
+                            priceFilter = BrowsePriceFilter.ALL,
                             searchQuery = "",
                             isSearching = false
                         )
                     }
                     loadCategoryInitialPage(event.sort, isRefresh = false)
+                }
+            }
+            is BrowseUiEvent.SelectPriceFilter -> {
+                if (_uiState.value.priceFilter != event.priceFilter) {
+                    _uiState.update { it.copy(priceFilter = event.priceFilter) }
+                    val updated = _uiState.value
+                    if (updated.isCategoryMode) {
+                        loadCategoryInitialPage(updated.selectedSort, isRefresh = false)
+                    } else {
+                        loadFilteredInitialPage(isRefresh = false)
+                    }
                 }
             }
             is BrowseUiEvent.ToggleTag -> {
@@ -216,7 +237,7 @@ class BrowseViewModel @Inject constructor(
                         )
                     }
                     val updated = _uiState.value
-                    if (updated.selectedTags.isEmpty()) {
+                    if (updated.isCategoryMode) {
                         loadCategoryInitialPage(updated.selectedSort, isRefresh = false)
                     } else {
                         loadFilteredInitialPage(isRefresh = false)
@@ -240,7 +261,12 @@ class BrowseViewModel @Inject constructor(
             BrowseUiEvent.ClearTags -> {
                 if (_uiState.value.selectedTags.isNotEmpty()) {
                     _uiState.update { it.copy(selectedTags = emptyList()) }
-                    loadCategoryInitialPage(_uiState.value.selectedSort, isRefresh = false)
+                    val updated = _uiState.value
+                    if (updated.isCategoryMode) {
+                        loadCategoryInitialPage(updated.selectedSort, isRefresh = false)
+                    } else {
+                        loadFilteredInitialPage(isRefresh = false)
+                    }
                 }
             }
             is BrowseUiEvent.SearchQueryChanged -> handleSearchQuery(event.query)
@@ -256,6 +282,7 @@ class BrowseViewModel @Inject constructor(
             it.copy(
                 selectedSort = BrowseSort.POPULAR,
                 selectedTags = emptyList(),
+                priceFilter = BrowsePriceFilter.ALL,
                 searchQuery = "",
                 isSearching = false,
                 showTagSheet = false
@@ -271,7 +298,7 @@ class BrowseViewModel @Inject constructor(
         searchDebounceJob?.cancel()
         if (trimmed.isBlank()) {
             val state = _uiState.value
-            if (state.selectedTags.isNotEmpty()) {
+            if (!state.isCategoryMode) {
                 loadFilteredInitialPage(isRefresh = false)
             } else {
                 loadCategoryInitialPage(state.selectedSort, isRefresh = false)
@@ -391,14 +418,16 @@ class BrowseViewModel @Inject constructor(
                 catalogRepository.searchAndroidGames(
                     query = state.searchQuery,
                     page = 1,
-                    allowNsfw = state.allowNsfwContent
+                    allowNsfw = state.allowNsfwContent,
+                    priceFilter = state.priceFilter
                 )
             } else {
                 catalogRepository.fetchBrowsePage(
                     sort = state.selectedSort,
                     tagSlugs = state.selectedTags,
                     page = 1,
-                    allowNsfw = state.allowNsfwContent
+                    allowNsfw = state.allowNsfwContent,
+                    priceFilter = state.priceFilter
                 )
             }
             result.onSuccess { items ->
@@ -435,14 +464,16 @@ class BrowseViewModel @Inject constructor(
                 catalogRepository.searchAndroidGames(
                     query = state.searchQuery,
                     page = nextPage,
-                    allowNsfw = state.allowNsfwContent
+                    allowNsfw = state.allowNsfwContent,
+                    priceFilter = state.priceFilter
                 )
             } else {
                 catalogRepository.fetchBrowsePage(
                     sort = state.selectedSort,
                     tagSlugs = state.selectedTags,
                     page = nextPage,
-                    allowNsfw = state.allowNsfwContent
+                    allowNsfw = state.allowNsfwContent,
+                    priceFilter = state.priceFilter
                 )
             }
             result.onSuccess { newItems ->

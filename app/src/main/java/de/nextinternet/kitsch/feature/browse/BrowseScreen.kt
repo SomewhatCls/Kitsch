@@ -104,6 +104,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import de.nextinternet.kitsch.core.designsystem.SmoothCollapsingTopAppBar
 import de.nextinternet.kitsch.domain.model.AndroidTag
+import de.nextinternet.kitsch.domain.model.BrowsePriceFilter
 import de.nextinternet.kitsch.domain.model.BrowseSort
 import de.nextinternet.kitsch.domain.model.GameSummary
 import kotlinx.coroutines.flow.collectLatest
@@ -147,7 +148,7 @@ fun BrowseScreen(
             BrowseSort.ON_SALE
         )
     }
-    val isCategoryMode = !uiState.isSearching && uiState.selectedTags.isEmpty()
+    val isCategoryMode = uiState.isCategoryMode
     val pagerState = rememberPagerState(
         initialPage = sorts.indexOf(uiState.selectedSort).coerceAtLeast(0),
         pageCount = { sorts.size }
@@ -322,8 +323,8 @@ fun BrowseScreen(
                             IconButton(onClick = { viewModel.onEvent(BrowseUiEvent.OpenTagSheet) }) {
                                 Icon(
                                     imageVector = Icons.Default.Tune,
-                                    contentDescription = "Filter by tag",
-                                    tint = if (uiState.selectedTags.isNotEmpty()) {
+                                    contentDescription = "Filter games",
+                                    tint = if (uiState.hasActiveFilters) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -376,7 +377,7 @@ fun BrowseScreen(
                 }
             }
 
-            if (uiState.selectedTags.isNotEmpty()) {
+            if (uiState.hasActiveFilters) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -385,6 +386,23 @@ fun BrowseScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (uiState.priceFilter != BrowsePriceFilter.ALL) {
+                        InputChip(
+                            selected = true,
+                            onClick = {
+                                viewModel.onEvent(BrowseUiEvent.SelectPriceFilter(BrowsePriceFilter.ALL))
+                                resetFilteredScroll()
+                            },
+                            label = { Text(uiState.priceFilter.label) },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Remove ${uiState.priceFilter.label} filter",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
                     uiState.selectedTags.forEach { tagSlug ->
                         val label = AndroidTag.PopularTags
                             .firstOrNull { it.slug == tagSlug }?.label
@@ -563,6 +581,42 @@ fun BrowseScreen(
                     .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Text(
+                    text = "Price",
+                    style = MaterialTheme.typography.titleLargeEmphasized
+                )
+                val priceOptions = BrowsePriceFilter.entries
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    priceOptions.forEachIndexed { index, option ->
+                        val shapes = when (index) {
+                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            priceOptions.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        }
+                        ToggleButton(
+                            checked = uiState.priceFilter == option,
+                            onCheckedChange = { checked ->
+                                if (checked) {
+                                    viewModel.onEvent(BrowseUiEvent.SelectPriceFilter(option))
+                                    resetFilteredScroll()
+                                }
+                            },
+                            shapes = shapes,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = option.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "Tags",
                     style = MaterialTheme.typography.titleLargeEmphasized

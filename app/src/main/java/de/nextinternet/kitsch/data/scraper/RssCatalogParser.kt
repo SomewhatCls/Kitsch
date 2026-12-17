@@ -1,5 +1,6 @@
 package de.nextinternet.kitsch.data.scraper
 
+import de.nextinternet.kitsch.domain.model.BrowsePriceFilter
 import de.nextinternet.kitsch.domain.model.BrowseSort
 import de.nextinternet.kitsch.domain.model.GameSummary
 import org.jsoup.Jsoup
@@ -14,7 +15,8 @@ class RssCatalogParser @Inject constructor() {
         sort: BrowseSort,
         tagSlugs: List<String> = emptyList(),
         page: Int = 1,
-        nsfwOnly: Boolean = false
+        nsfwOnly: Boolean = false,
+        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL
     ): String {
         val rawCleanTags = tagSlugs
             .asSequence()
@@ -25,19 +27,27 @@ class RssCatalogParser @Inject constructor() {
         val wantsNsfw = nsfwOnly || rawCleanTags.any { it == "nsfw" }
         val cleanTags = rawCleanTags.filterNot { it == "nsfw" }
         val nsfwSegment = if (wantsNsfw) "/nsfw" else ""
+        val priceSegment = priceFilter.pathSegment
 
         // Guardrail: Never combine /top-rated/ (or any sort segment) with /tag-{slug}
         // itch.io returns HTTP 403 for /top-rated/ + /tag-{slug}.
         val path = if (cleanTags.isNotEmpty()) {
             val tagPath = cleanTags.joinToString("/") { "tag-$it" }
-            "https://itch.io/games/platform-android/$tagPath$nsfwSegment.xml"
+            val pricePrefix = if (priceSegment != null) "$priceSegment/" else ""
+            "https://itch.io/games/${pricePrefix}platform-android/$tagPath$nsfwSegment.xml"
         } else {
-            val sortSegment = sort.pathSegment
-            if (sortSegment != null) {
-                "https://itch.io/games/$sortSegment/platform-android$nsfwSegment.xml"
-            } else {
-                "https://itch.io/games/platform-android$nsfwSegment.xml"
+            val segments = buildList {
+                val sortSegment = sort.pathSegment
+                // When an explicit price filter is active, let it override BrowseSort.FREE
+                if (sortSegment != null && !(priceSegment != null && sort == BrowseSort.FREE)) {
+                    add(sortSegment)
+                }
+                if (priceSegment != null && priceSegment != sortSegment) {
+                    add(priceSegment)
+                }
             }
+            val prefix = if (segments.isNotEmpty()) "${segments.joinToString("/")}/" else ""
+            "https://itch.io/games/${prefix}platform-android$nsfwSegment.xml"
         }
         return if (page > 1) "$path?page=$page" else path
     }
@@ -46,12 +56,14 @@ class RssCatalogParser @Inject constructor() {
         sort: BrowseSort,
         tagSlug: String?,
         page: Int = 1,
-        nsfwOnly: Boolean = false
+        nsfwOnly: Boolean = false,
+        priceFilter: BrowsePriceFilter = BrowsePriceFilter.ALL
     ): String = buildFeedUrl(
         sort = sort,
         tagSlugs = listOfNotNull(tagSlug),
         page = page,
-        nsfwOnly = nsfwOnly
+        nsfwOnly = nsfwOnly,
+        priceFilter = priceFilter
     )
 
     fun parseFeed(xmlContent: String): List<GameSummary> {

@@ -10,6 +10,12 @@ enum class BrowseSort(val label: String, val pathSegment: String?) {
     TOP_RATED("Top Rated", "top-rated")
 }
 
+enum class BrowsePriceFilter(val label: String, val pathSegment: String?) {
+    ALL("All", null),
+    FREE("Free", "free"),
+    PAID("Paid", "store")
+}
+
 data class AndroidTag(
     val slug: String,
     val label: String
