@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -78,6 +79,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -90,6 +92,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -407,28 +411,43 @@ fun BrowseScreen(
                         .nestedScroll(scrollBehavior.nestedScrollConnection)
                 ) {
                     if (isCategoryMode) {
-                        HorizontalPager(
-                            state = pagerState,
-                            beyondViewportPageCount = 1,
-                            modifier = Modifier.fillMaxSize()
-                        ) { pageIndex ->
-                            val pageSort = sorts[pageIndex]
-                            val feed = uiState.feedFor(pageSort)
-                            BrowseGamesGridContent(
-                                games = feed.games,
-                                isLoading = feed.isLoading || (!feed.hasLoaded && feed.errorMessage == null),
-                                isLoadingMore = feed.isLoadingMore,
-                                hasMorePages = feed.hasMorePages,
-                                currentPage = feed.currentPage,
-                                errorMessage = feed.errorMessage,
-                                emptyMessage = "No games found",
-                                gridState = gridStateFor(pageSort),
-                                isInstalled = uiState::isInstalled,
-                                isOwned = uiState::isOwned,
-                                onGameClick = onGameClick,
-                                onRetry = { viewModel.onEvent(BrowseUiEvent.Refresh) },
-                                onLoadNextPage = { viewModel.onEvent(BrowseUiEvent.LoadNextPage(pageSort)) }
-                            )
+                        val defaultViewConfig = LocalViewConfiguration.current
+                        val pagerViewConfig = remember(defaultViewConfig) {
+                            object : ViewConfiguration by defaultViewConfig {
+                                override val touchSlop: Float
+                                    get() = defaultViewConfig.touchSlop * 2.8f
+                            }
+                        }
+                        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
+                            HorizontalPager(
+                                state = pagerState,
+                                beyondViewportPageCount = 1,
+                                flingBehavior = PagerDefaults.flingBehavior(
+                                    state = pagerState,
+                                    snapPositionalThreshold = 0.55f
+                                ),
+                                modifier = Modifier.fillMaxSize()
+                            ) { pageIndex ->
+                                CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
+                                    val pageSort = sorts[pageIndex]
+                                    val feed = uiState.feedFor(pageSort)
+                                    BrowseGamesGridContent(
+                                        games = feed.games,
+                                        isLoading = feed.isLoading || (!feed.hasLoaded && feed.errorMessage == null),
+                                        isLoadingMore = feed.isLoadingMore,
+                                        hasMorePages = feed.hasMorePages,
+                                        currentPage = feed.currentPage,
+                                        errorMessage = feed.errorMessage,
+                                        emptyMessage = "No games found",
+                                        gridState = gridStateFor(pageSort),
+                                        isInstalled = uiState::isInstalled,
+                                        isOwned = uiState::isOwned,
+                                        onGameClick = onGameClick,
+                                        onRetry = { viewModel.onEvent(BrowseUiEvent.Refresh) },
+                                        onLoadNextPage = { viewModel.onEvent(BrowseUiEvent.LoadNextPage(pageSort)) }
+                                    )
+                                }
+                            }
                         }
                     } else {
                         BrowseGamesGridContent(
