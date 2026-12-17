@@ -33,6 +33,15 @@ class LibraryBackupManagerTest {
             items.remove(gameId)
             state.value = items.values.toList()
         }
+
+        override suspend fun updatePageTheme(gameId: Long, pageThemeJson: String?) {
+            val current = items[gameId] ?: return
+            items[gameId] = current.copy(pageThemeJson = pageThemeJson)
+            state.value = items.values.toList()
+        }
+
+        override suspend fun getMissingThemes(): List<InstalledGameEntity> =
+            items.values.filter { it.pageThemeJson == null }
     }
 
     @Test
@@ -49,7 +58,8 @@ class LibraryBackupManagerTest {
                     buildId = 2002L,
                     channelName = "android",
                     installedVersion = "1.2.0",
-                    installedAtMillis = 1_700_000_000_000L
+                    installedAtMillis = 1_700_000_000_000L,
+                    pageThemeJson = """{"backgroundColorHex":"#1A1A2E","accentColorHex":"#E94560"}"""
                 )
             )
         )

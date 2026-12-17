@@ -50,6 +50,7 @@ sealed interface AuthUiEvent {
     data object ClearSnackbar : AuthUiEvent
     data object RefreshInstallPermission : AuthUiEvent
     data class SetGamePageRecoloring(val enabled: Boolean) : AuthUiEvent
+    data class SetLibraryCardRecoloring(val enabled: Boolean) : AuthUiEvent
     data class SetCompactLibraryView(val enabled: Boolean) : AuthUiEvent
     data class SetThemeMode(val mode: AppThemeMode) : AuthUiEvent
     data class SetUseDynamicColor(val enabled: Boolean) : AuthUiEvent
@@ -138,6 +139,11 @@ class AuthViewModel @Inject constructor(
             is AuthUiEvent.SetGamePageRecoloring -> {
                 viewModelScope.launch {
                     userPreferencesStore.setGamePageRecoloring(event.enabled)
+                }
+            }
+            is AuthUiEvent.SetLibraryCardRecoloring -> {
+                viewModelScope.launch {
+                    userPreferencesStore.setLibraryCardRecoloring(event.enabled)
                 }
             }
             is AuthUiEvent.SetCompactLibraryView -> {

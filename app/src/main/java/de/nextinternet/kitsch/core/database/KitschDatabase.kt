@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -17,13 +19,21 @@ import javax.inject.Singleton
         InstalledGameEntity::class,
         DownloadTaskEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class KitschDatabase : RoomDatabase() {
     abstract fun gameDetailDao(): GameDetailDao
     abstract fun installedGameDao(): InstalledGameDao
     abstract fun downloadTaskDao(): DownloadTaskDao
+
+    companion object {
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE installed_games ADD COLUMN pageThemeJson TEXT")
+            }
+        }
+    }
 }
 
 @Module
@@ -37,7 +47,8 @@ object DatabaseModule {
             context,
             KitschDatabase::class.java,
             "kitsch_database.db"
-        ).fallbackToDestructiveMigration(dropAllTables = true)
+        ).addMigrations(KitschDatabase.MIGRATION_2_3)
+            .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
     @Provides

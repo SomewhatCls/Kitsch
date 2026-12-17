@@ -38,7 +38,8 @@ data class InstalledGameEntity(
     val buildId: Long?,
     val channelName: String?,
     val installedVersion: String?,
-    val installedAtMillis: Long
+    val installedAtMillis: Long,
+    val pageThemeJson: String? = null
 )
 
 @Entity(tableName = "download_tasks")

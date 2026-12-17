@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import de.nextinternet.kitsch.core.database.DownloadTaskDao
+import de.nextinternet.kitsch.core.database.GameDetailDao
 import de.nextinternet.kitsch.core.database.InstalledGameDao
 import de.nextinternet.kitsch.core.database.InstalledGameEntity
 import de.nextinternet.kitsch.data.settings.UserPreferencesStore
@@ -21,6 +22,9 @@ class InstallResultReceiver : BroadcastReceiver() {
 
     @Inject
     lateinit var installedGameDao: InstalledGameDao
+
+    @Inject
+    lateinit var gameDetailDao: GameDetailDao
 
     @Inject
     lateinit var downloadTaskDao: DownloadTaskDao
@@ -84,6 +88,8 @@ class InstallResultReceiver : BroadcastReceiver() {
                             installEventBus.emit(InstallOutcome.Success(gameId = SELF_UPDATE_GAME_ID, packageName = packageName))
                         } else {
                             if (packageName.isNotBlank()) {
+                                val cachedThemeJson = gameDetailDao.getByUrl(gameUrl)?.pageThemeJson
+                                    ?: installedGameDao.getByGameId(gameId)?.pageThemeJson
                                 installedGameDao.upsert(
                                     InstalledGameEntity(
                                         gameId = gameId,
@@ -95,7 +101,8 @@ class InstallResultReceiver : BroadcastReceiver() {
                                         buildId = buildId,
                                         channelName = channelName,
                                         installedVersion = versionName,
-                                        installedAtMillis = System.currentTimeMillis()
+                                        installedAtMillis = System.currentTimeMillis(),
+                                        pageThemeJson = cachedThemeJson
                                     )
                                 )
                             }

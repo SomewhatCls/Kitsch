@@ -2,6 +2,7 @@ package de.nextinternet.kitsch.data.repository
 
 import de.nextinternet.kitsch.core.database.GameDetailDao
 import de.nextinternet.kitsch.core.database.GameDetailEntity
+import de.nextinternet.kitsch.core.database.InstalledGameDao
 import de.nextinternet.kitsch.data.scraper.GameDetailHtmlParser
 import de.nextinternet.kitsch.domain.model.DescriptionBlock
 import de.nextinternet.kitsch.domain.model.GameDetail
@@ -20,6 +21,7 @@ import javax.inject.Singleton
 class GameDetailRepository @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val gameDetailDao: GameDetailDao,
+    private val installedGameDao: InstalledGameDao,
     private val htmlParser: GameDetailHtmlParser,
     private val json: Json
 ) {
@@ -60,7 +62,14 @@ class GameDetailRepository @Inject constructor(
                 fallbackCoverUrl = fallbackCoverUrl,
                 nowMillis = now
             )
-            gameDetailDao.upsert(parsed.toEntity())
+            val entity = parsed.toEntity()
+            gameDetailDao.upsert(entity)
+            if (parsed.gameId > 0L) {
+                installedGameDao.updatePageTheme(
+                    gameId = parsed.gameId,
+                    pageThemeJson = entity.pageThemeJson ?: ""
+                )
+            }
             parsed
         }
     }

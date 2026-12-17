@@ -453,6 +453,18 @@ fun AuthScreen(
                         modifier = Modifier.padding(horizontal = 20.dp)
                     )
                     SettingsSwitchRow(
+                        icon = Icons.Default.Palette,
+                        title = "Library card colors",
+                        subtitle = "Also use game page themes in Library",
+                        checked = prefs.enableLibraryCardRecoloring,
+                        onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetLibraryCardRecoloring(it)) }
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                    SettingsSwitchRow(
                         icon = Icons.AutoMirrored.Filled.ViewList,
                         title = "Compact library view",
                         subtitle = "Smaller game cards without quick actions",

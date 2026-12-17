@@ -178,5 +178,6 @@ data class InstalledGameItem(
     val channelName: String?,
     val installedVersion: String?,
     val installedSizeBytes: Long = 0L,
-    val hasUpdate: Boolean = false
+    val hasUpdate: Boolean = false,
+    val pageTheme: GamePageTheme? = null
 )

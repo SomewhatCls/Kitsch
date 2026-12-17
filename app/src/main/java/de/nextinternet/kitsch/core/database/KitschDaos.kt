@@ -6,10 +6,19 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
+data class CachedGameThemeRow(
+    val gameId: Long,
+    val url: String,
+    val pageThemeJson: String
+)
+
 @Dao
 interface GameDetailDao {
     @Query("SELECT * FROM game_details WHERE url = :url LIMIT 1")
     suspend fun getByUrl(url: String): GameDetailEntity?
+
+    @Query("SELECT gameId, url, pageThemeJson FROM game_details WHERE pageThemeJson IS NOT NULL AND pageThemeJson != ''")
+    fun observeCachedThemes(): Flow<List<CachedGameThemeRow>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: GameDetailEntity)
@@ -43,6 +52,12 @@ interface InstalledGameDao {
 
     @Query("DELETE FROM installed_games WHERE gameId = :gameId")
     suspend fun deleteByGameId(gameId: Long)
+
+    @Query("UPDATE installed_games SET pageThemeJson = :pageThemeJson WHERE gameId = :gameId")
+    suspend fun updatePageTheme(gameId: Long, pageThemeJson: String?)
+
+    @Query("SELECT * FROM installed_games WHERE pageThemeJson IS NULL")
+    suspend fun getMissingThemes(): List<InstalledGameEntity>
 }
 
 @Dao

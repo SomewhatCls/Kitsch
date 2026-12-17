@@ -24,7 +24,8 @@ data class LibraryBackupEntry(
     val buildId: Long? = null,
     val channelName: String? = null,
     val installedVersion: String? = null,
-    val installedAtMillis: Long = 0L
+    val installedAtMillis: Long = 0L,
+    val pageThemeJson: String? = null
 )
 
 @Singleton
@@ -52,7 +53,8 @@ class LibraryBackupManager @Inject constructor(
                     buildId = entity.buildId,
                     channelName = entity.channelName,
                     installedVersion = entity.installedVersion,
-                    installedAtMillis = entity.installedAtMillis
+                    installedAtMillis = entity.installedAtMillis,
+                    pageThemeJson = entity.pageThemeJson
                 )
             }
         )
@@ -78,7 +80,8 @@ class LibraryBackupManager @Inject constructor(
                     channelName = entry.channelName,
                     installedVersion = entry.installedVersion,
                     installedAtMillis = entry.installedAtMillis.takeIf { it > 0L }
-                        ?: System.currentTimeMillis()
+                        ?: System.currentTimeMillis(),
+                    pageThemeJson = entry.pageThemeJson
                 )
             )
             importedCount++

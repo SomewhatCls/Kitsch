@@ -115,7 +115,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import de.nextinternet.kitsch.core.database.DownloadTaskEntity
 import de.nextinternet.kitsch.core.designsystem.SmoothCollapsingTopAppBar
+import de.nextinternet.kitsch.core.designsystem.withGamePageTheme
 import de.nextinternet.kitsch.data.repository.AvailableGameUpdate
+import de.nextinternet.kitsch.data.repository.CachedGameThemes
 import de.nextinternet.kitsch.domain.model.GameSummary
 import de.nextinternet.kitsch.domain.model.InstalledGameItem
 
@@ -416,6 +418,8 @@ fun LibraryScreen(
                             isLoading = uiState.isLoading,
                             emptyMessage = "No games in this collection yet.",
                             expandedView = uiState.expandedLibraryView,
+                            enableCardRecoloring = uiState.enableLibraryCardRecoloring,
+                            cachedGameThemes = uiState.cachedGameThemes,
                             onGameClick = { g -> onGameClick(g.url, g.id, g.title, g.coverUrl) }
                         )
                     } else {
@@ -447,6 +451,8 @@ fun LibraryScreen(
                                                 checkingUpdateGameIds = uiState.checkingUpdateGameIds,
                                                 selectedPackageNames = uiState.selectedPackageNames,
                                                 expandedView = uiState.expandedLibraryView,
+                                                enableCardRecoloring = uiState.enableLibraryCardRecoloring,
+                                                cachedGameThemes = uiState.cachedGameThemes,
                                                 listState = installedListState,
                                                 onGameClick = { g ->
                                                     onGameClick(g.gameUrl, g.gameId, g.title, g.coverUrl)
@@ -481,6 +487,8 @@ fun LibraryScreen(
                                                     isLoading = uiState.isLoading,
                                                     emptyMessage = "No owned games.",
                                                     expandedView = uiState.expandedLibraryView,
+                                                    enableCardRecoloring = uiState.enableLibraryCardRecoloring,
+                                                    cachedGameThemes = uiState.cachedGameThemes,
                                                     listState = ownedListState,
                                                     onGameClick = { g ->
                                                         onGameClick(g.url, g.id, g.title, g.coverUrl)
@@ -642,6 +650,8 @@ private fun GameListContent(
     isLoading: Boolean,
     emptyMessage: String,
     expandedView: Boolean = false,
+    enableCardRecoloring: Boolean = false,
+    cachedGameThemes: CachedGameThemes = CachedGameThemes(),
     listState: LazyListState = rememberLazyListState(),
     onGameClick: (GameSummary) -> Unit
 ) {
@@ -661,6 +671,7 @@ private fun GameListContent(
             }
         }
         else -> {
+            val baseColorScheme = MaterialTheme.colorScheme
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(16.dp),
@@ -668,51 +679,61 @@ private fun GameListContent(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(games, key = { "${it.id}_${it.url}" }) { game ->
-                    Card(
-                        onClick = { onGameClick(game) },
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(if (expandedView) 16.dp else 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    val effectiveTheme = if (enableCardRecoloring) {
+                        cachedGameThemes.resolve(game.id, game.url)
+                    } else {
+                        null
+                    }
+                    val cardColorScheme = remember(baseColorScheme, effectiveTheme) {
+                        baseColorScheme.withGamePageTheme(effectiveTheme)
+                    }
+                    MaterialTheme(colorScheme = cardColorScheme) {
+                        Card(
+                            onClick = { onGameClick(game) },
+                            shape = RoundedCornerShape(24.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = cardColorScheme.surfaceContainerLow
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            AsyncImage(
-                                model = game.coverUrl,
-                                contentDescription = game.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = if (expandedView) {
-                                    Modifier
-                                        .size(104.dp, 80.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                } else {
-                                    Modifier
-                                        .size(76.dp, 58.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                }
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Row(
+                                modifier = Modifier.padding(if (expandedView) 16.dp else 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Text(
-                                    text = game.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = if (expandedView) 2 else 1,
-                                    overflow = TextOverflow.Ellipsis
+                                AsyncImage(
+                                    model = game.coverUrl,
+                                    contentDescription = game.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = if (expandedView) {
+                                        Modifier
+                                            .size(104.dp, 80.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                    } else {
+                                        Modifier
+                                            .size(76.dp, 58.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                    }
                                 )
-                                if (game.author.isNotBlank()) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Text(
-                                        text = game.author,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
+                                        text = game.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = if (expandedView) 2 else 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (game.author.isNotBlank()) {
+                                        Text(
+                                            text = game.author,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -732,6 +753,8 @@ private fun InstalledGamesList(
     checkingUpdateGameIds: Set<Long>,
     selectedPackageNames: Set<String>,
     expandedView: Boolean,
+    enableCardRecoloring: Boolean,
+    cachedGameThemes: CachedGameThemes,
     listState: LazyListState = rememberLazyListState(),
     onGameClick: (InstalledGameItem) -> Unit,
     onToggleSelect: (String) -> Unit,
@@ -754,6 +777,7 @@ private fun InstalledGamesList(
 
     val isSelectionMode = selectedPackageNames.isNotEmpty()
     val haptics = LocalHapticFeedback.current
+    val baseColorScheme = MaterialTheme.colorScheme
 
     LazyColumn(
         state = listState,
@@ -785,37 +809,46 @@ private fun InstalledGamesList(
                 }
             }
             val isSelected = game.packageName in selectedPackageNames
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isSelected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    }
-                ),
-                border = if (isSelected) {
-                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                } else {
-                    null
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .combinedClickable(
-                        onClick = {
-                            if (isSelectionMode) {
-                                onToggleSelect(game.packageName)
-                            } else {
-                                onGameClick(game)
-                            }
-                        },
-                        onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onToggleSelect(game.packageName)
+            val effectiveTheme = if (enableCardRecoloring) {
+                game.pageTheme ?: cachedGameThemes.resolve(game.gameId, game.gameUrl)
+            } else {
+                null
+            }
+            val cardColorScheme = remember(baseColorScheme, effectiveTheme) {
+                baseColorScheme.withGamePageTheme(effectiveTheme)
+            }
+            MaterialTheme(colorScheme = if (isSelected) baseColorScheme else cardColorScheme) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isSelected) {
+                            baseColorScheme.secondaryContainer
+                        } else {
+                            cardColorScheme.surfaceContainerLow
                         }
-                    )
-            ) {
+                    ),
+                    border = if (isSelected) {
+                        BorderStroke(2.dp, baseColorScheme.primary)
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .combinedClickable(
+                            onClick = {
+                                if (isSelectionMode) {
+                                    onToggleSelect(game.packageName)
+                                } else {
+                                    onGameClick(game)
+                                }
+                            },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleSelect(game.packageName)
+                            }
+                        )
+                ) {
                 Column(
                     modifier = Modifier.padding(if (expandedView) 16.dp else 14.dp),
                     verticalArrangement = Arrangement.spacedBy(if (expandedView) 12.dp else 10.dp)
@@ -1066,6 +1099,7 @@ private fun InstalledGamesList(
                         }
                     }
                 }
+            }
             }
         }
     }

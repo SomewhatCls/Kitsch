@@ -8,6 +8,7 @@ import de.nextinternet.kitsch.core.installer.InstallEventBus
 import de.nextinternet.kitsch.core.installer.InstallOutcome
 import de.nextinternet.kitsch.data.auth.EncryptedAuthTokenStore
 import de.nextinternet.kitsch.data.repository.AvailableGameUpdate
+import de.nextinternet.kitsch.data.repository.CachedGameThemes
 import de.nextinternet.kitsch.data.repository.DownloadRepository
 import de.nextinternet.kitsch.data.repository.LibraryRepository
 import de.nextinternet.kitsch.data.settings.UserPreferencesStore
@@ -49,6 +50,8 @@ data class LibraryUiState(
     val installedGames: List<InstalledGameItem> = emptyList(),
     val selectedPackageNames: Set<String> = emptySet(),
     val expandedLibraryView: Boolean = true,
+    val enableLibraryCardRecoloring: Boolean = true,
+    val cachedGameThemes: CachedGameThemes = CachedGameThemes(),
     val checkingUpdateGameIds: Set<Long> = emptySet(),
     val availableUpdates: Map<Long, AvailableGameUpdate> = emptyMap(),
     val activeUpdateTasks: Map<Long, DownloadTaskEntity> = emptyMap(),
@@ -110,7 +113,20 @@ class LibraryViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             userPreferencesStore.preferences.collect { prefs ->
-                _uiState.update { it.copy(expandedLibraryView = !prefs.compactLibraryView) }
+                _uiState.update {
+                    it.copy(
+                        expandedLibraryView = !prefs.compactLibraryView,
+                        enableLibraryCardRecoloring = prefs.enableLibraryCardRecoloring
+                    )
+                }
+                if (prefs.enableLibraryCardRecoloring) {
+                    viewModelScope.launch { libraryRepository.backfillMissingInstalledThemes() }
+                }
+            }
+        }
+        viewModelScope.launch {
+            libraryRepository.observeCachedGameThemes().collect { cachedThemes ->
+                _uiState.update { it.copy(cachedGameThemes = cachedThemes) }
             }
         }
         viewModelScope.launch {
