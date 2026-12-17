@@ -35,6 +35,9 @@ sealed interface KitschNavKey : NavKey {
 
     @Serializable
     data object Settings : KitschNavKey
+
+    @Serializable
+    data object Licenses : KitschNavKey
 }
 
 enum class TopLevelDestination(

@@ -62,6 +62,7 @@ import de.nextinternet.kitsch.core.network.CustomTabsLauncher
 import de.nextinternet.kitsch.data.settings.AppThemeMode
 import de.nextinternet.kitsch.domain.model.GamePageTheme
 import de.nextinternet.kitsch.feature.auth.AuthScreen
+import de.nextinternet.kitsch.feature.auth.LicensesScreen
 import de.nextinternet.kitsch.feature.browse.BrowseScreen
 import de.nextinternet.kitsch.feature.detail.GameDetailScreen
 import de.nextinternet.kitsch.feature.downloads.DownloadsScreen
@@ -288,20 +289,28 @@ fun KitschApp(
                 ),
                 sceneStrategies = if (isLargeScreen) listOf(listDetailStrategy) else emptyList(),
                 transitionSpec = {
-                    val isDetailTransition =
-                        targetState.entries.lastOrNull()?.contentKey is KitschNavKey.Detail ||
-                            initialState.entries.lastOrNull()?.contentKey is KitschNavKey.Detail
-                    if (isDetailTransition) {
+                    val targetKey = targetState.entries.lastOrNull()?.contentKey
+                    val initialKey = initialState.entries.lastOrNull()?.contentKey
+                    val isSubScreenTransition =
+                        targetKey is KitschNavKey.Detail ||
+                            initialKey is KitschNavKey.Detail ||
+                            targetKey is KitschNavKey.Licenses ||
+                            initialKey is KitschNavKey.Licenses
+                    if (isSubScreenTransition) {
                         fadeIn(tween(120)) togetherWith fadeOut(tween(80))
                     } else {
                         EnterTransition.None togetherWith ExitTransition.None
                     }
                 },
                 popTransitionSpec = {
-                    val isDetailTransition =
-                        targetState.entries.lastOrNull()?.contentKey is KitschNavKey.Detail ||
-                            initialState.entries.lastOrNull()?.contentKey is KitschNavKey.Detail
-                    if (isDetailTransition) {
+                    val targetKey = targetState.entries.lastOrNull()?.contentKey
+                    val initialKey = initialState.entries.lastOrNull()?.contentKey
+                    val isSubScreenTransition =
+                        targetKey is KitschNavKey.Detail ||
+                            initialKey is KitschNavKey.Detail ||
+                            targetKey is KitschNavKey.Licenses ||
+                            initialKey is KitschNavKey.Licenses
+                    if (isSubScreenTransition) {
                         fadeIn(tween(120)) togetherWith fadeOut(tween(80))
                     } else {
                         EnterTransition.None togetherWith ExitTransition.None
@@ -399,7 +408,15 @@ fun KitschApp(
                     }
                     entry<KitschNavKey.Settings> {
                         AuthScreen(
-                            onOpenUnknownSourcesSettings = openUnknownSourcesSettings
+                            onOpenUnknownSourcesSettings = openUnknownSourcesSettings,
+                            onOpenLicenses = {
+                                topLevelBackStack.navigate(KitschNavKey.Licenses)
+                            }
+                        )
+                    }
+                    entry<KitschNavKey.Licenses> {
+                        LicensesScreen(
+                            onBack = { topLevelBackStack.popBackStack() }
                         )
                     }
                 }

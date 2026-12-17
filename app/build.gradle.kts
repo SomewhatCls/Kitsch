@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.aboutlibraries.android)
 }
 
 val localProperties = Properties().apply {
@@ -115,6 +116,10 @@ dependencies {
     // Custom Tabs & WorkManager
     implementation(libs.androidx.browser)
     implementation(libs.androidx.work.runtime.ktx)
+
+    // Open-source licenses
+    implementation(libs.aboutlibraries.core)
+    implementation(libs.aboutlibraries.compose.m3)
 
     // Testing
     testImplementation(libs.junit)
