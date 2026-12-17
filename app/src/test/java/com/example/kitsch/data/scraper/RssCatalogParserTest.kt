@@ -34,6 +34,21 @@ class RssCatalogParserTest {
             "https://itch.io/games/platform-android/tag-horror/tag-visual-novel.xml?page=2",
             multiTagUrl
         )
+
+        val nsfwPopularUrl = parser.buildFeedUrl(
+            sort = BrowseSort.POPULAR,
+            tagSlugs = emptyList(),
+            page = 1,
+            nsfwOnly = true
+        )
+        assertEquals("https://itch.io/games/platform-android/nsfw.xml", nsfwPopularUrl)
+
+        val nsfwTagUrl = parser.buildFeedUrl(
+            sort = BrowseSort.FREE,
+            tagSlugs = listOf("visual-novel", "nsfw"),
+            page = 1
+        )
+        assertEquals("https://itch.io/games/platform-android/tag-visual-novel/nsfw.xml", nsfwTagUrl)
     }
 
     @Test

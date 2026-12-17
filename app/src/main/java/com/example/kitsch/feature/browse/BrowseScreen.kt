@@ -378,10 +378,16 @@ fun BrowseScreen(
             .removePrefix("#")
             .replace(Regex("[^a-z0-9]+"), "-")
             .trim('-')
-        val filteredTags = if (rawTagInput.isBlank()) {
-            AndroidTag.PopularTags
+        val availableTags = if (uiState.allowNsfwContent) {
+            (AndroidTag.PopularTags + AndroidTag("nsfw", "NSFW"))
+                .sortedBy { it.label.lowercase() }
         } else {
-            AndroidTag.PopularTags.filter {
+            AndroidTag.PopularTags
+        }
+        val filteredTags = if (rawTagInput.isBlank()) {
+            availableTags
+        } else {
+            availableTags.filter {
                 it.label.contains(rawTagInput, ignoreCase = true) ||
                     it.slug.contains(customSlug, ignoreCase = true)
             }
@@ -461,7 +467,7 @@ fun BrowseScreen(
                     ) {
                         val activeTags = uiState.selectedTags
                         activeTags.forEach { activeTag ->
-                            val activeLabel = AndroidTag.PopularTags
+                            val activeLabel = availableTags
                                 .firstOrNull { it.slug == activeTag }?.label
                                 ?: "#$activeTag"
                             FilterChip(

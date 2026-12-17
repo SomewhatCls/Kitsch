@@ -11,7 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -21,8 +23,20 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Serializable
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+@Serializable
 data class UserPreferences(
-    val enableGamePageRecoloring: Boolean = true
+    val enableGamePageRecoloring: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val useDynamicColor: Boolean = true,
+    val allowNsfwContent: Boolean = false,
+    val downloadOnWifiOnly: Boolean = false,
+    val deleteApkAfterInstall: Boolean = true
 )
 
 private class UserPreferencesSerializer(
@@ -32,7 +46,7 @@ private class UserPreferencesSerializer(
     override val defaultValue: UserPreferences = UserPreferences()
 
     override suspend fun readFrom(input: InputStream): UserPreferences {
-        val bytes = input.readBytes()
+        val bytes = withContext(Dispatchers.IO) { input.readBytes() }
         if (bytes.isEmpty()) return defaultValue
         return try {
             json.decodeFromString(UserPreferences.serializer(), bytes.decodeToString())
@@ -42,7 +56,8 @@ private class UserPreferencesSerializer(
     }
 
     override suspend fun writeTo(t: UserPreferences, output: OutputStream) {
-        output.write(json.encodeToString(UserPreferences.serializer(), t).encodeToByteArray())
+        val encoded = json.encodeToString(UserPreferences.serializer(), t).encodeToByteArray()
+        withContext(Dispatchers.IO) { output.write(encoded) }
     }
 }
 
@@ -57,9 +72,35 @@ class UserPreferencesStore @Inject constructor(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     )
 
+    val preferences: Flow<UserPreferences> = dataStore.data
+
     val enableGamePageRecoloring: Flow<Boolean> = dataStore.data.map { it.enableGamePageRecoloring }
+
+    val allowNsfwContent: Flow<Boolean> = dataStore.data.map { it.allowNsfwContent }
+
+    suspend fun currentPreferences(): UserPreferences = dataStore.data.first()
 
     suspend fun setGamePageRecoloring(enabled: Boolean) {
         dataStore.updateData { it.copy(enableGamePageRecoloring = enabled) }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        dataStore.updateData { it.copy(themeMode = mode) }
+    }
+
+    suspend fun setUseDynamicColor(enabled: Boolean) {
+        dataStore.updateData { it.copy(useDynamicColor = enabled) }
+    }
+
+    suspend fun setAllowNsfwContent(enabled: Boolean) {
+        dataStore.updateData { it.copy(allowNsfwContent = enabled) }
+    }
+
+    suspend fun setDownloadOnWifiOnly(enabled: Boolean) {
+        dataStore.updateData { it.copy(downloadOnWifiOnly = enabled) }
+    }
+
+    suspend fun setDeleteApkAfterInstall(enabled: Boolean) {
+        dataStore.updateData { it.copy(deleteApkAfterInstall = enabled) }
     }
 }

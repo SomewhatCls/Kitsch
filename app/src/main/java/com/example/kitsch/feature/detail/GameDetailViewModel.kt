@@ -279,28 +279,38 @@ class GameDetailViewModel @Inject constructor(
             }
             is InstallState.DownloadAvailable -> {
                 viewModelScope.launch {
-                    downloadRepository.enqueueDownload(
-                        gameId = detail.gameId,
-                        gameUrl = detail.url,
-                        title = detail.title,
-                        coverUrl = detail.coverUrl,
-                        upload = state.upload,
-                        downloadKeyId = state.downloadKeyId
-                    )
-                    _uiState.update { it.copy(snackbarMessage = "Downloading ${state.upload.filename}...") }
+                    runCatching {
+                        downloadRepository.enqueueDownload(
+                            gameId = detail.gameId,
+                            gameUrl = detail.url,
+                            title = detail.title,
+                            coverUrl = detail.coverUrl,
+                            upload = state.upload,
+                            downloadKeyId = state.downloadKeyId
+                        )
+                    }.onSuccess {
+                        _uiState.update { it.copy(snackbarMessage = "Downloading ${state.upload.filename}...") }
+                    }.onFailure { error ->
+                        _uiState.update { it.copy(snackbarMessage = error.message ?: "Unable to start download") }
+                    }
                 }
             }
             is InstallState.UpdateAvailable -> {
                 viewModelScope.launch {
-                    downloadRepository.enqueueDownload(
-                        gameId = detail.gameId,
-                        gameUrl = detail.url,
-                        title = detail.title,
-                        coverUrl = detail.coverUrl,
-                        upload = state.upload,
-                        downloadKeyId = state.downloadKeyId
-                    )
-                    _uiState.update { it.copy(snackbarMessage = "Downloading update...") }
+                    runCatching {
+                        downloadRepository.enqueueDownload(
+                            gameId = detail.gameId,
+                            gameUrl = detail.url,
+                            title = detail.title,
+                            coverUrl = detail.coverUrl,
+                            upload = state.upload,
+                            downloadKeyId = state.downloadKeyId
+                        )
+                    }.onSuccess {
+                        _uiState.update { it.copy(snackbarMessage = "Downloading update...") }
+                    }.onFailure { error ->
+                        _uiState.update { it.copy(snackbarMessage = error.message ?: "Unable to start update") }
+                    }
                 }
             }
             is InstallState.ReadyToInstall -> {

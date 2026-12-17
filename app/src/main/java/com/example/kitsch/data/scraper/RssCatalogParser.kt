@@ -13,25 +13,30 @@ class RssCatalogParser @Inject constructor() {
     fun buildFeedUrl(
         sort: BrowseSort,
         tagSlugs: List<String> = emptyList(),
-        page: Int = 1
+        page: Int = 1,
+        nsfwOnly: Boolean = false
     ): String {
-        val cleanTags = tagSlugs
+        val rawCleanTags = tagSlugs
             .asSequence()
             .map { it.trim().lowercase().removePrefix("tag-") }
             .filter { it.isNotBlank() }
             .distinct()
             .toList()
+        val wantsNsfw = nsfwOnly || rawCleanTags.any { it == "nsfw" }
+        val cleanTags = rawCleanTags.filterNot { it == "nsfw" }
+        val nsfwSegment = if (wantsNsfw) "/nsfw" else ""
+
         // Guardrail: Never combine /top-rated/ (or any sort segment) with /tag-{slug}
         // itch.io returns HTTP 403 for /top-rated/ + /tag-{slug}.
         val path = if (cleanTags.isNotEmpty()) {
             val tagPath = cleanTags.joinToString("/") { "tag-$it" }
-            "https://itch.io/games/platform-android/$tagPath.xml"
+            "https://itch.io/games/platform-android/$tagPath$nsfwSegment.xml"
         } else {
             val sortSegment = sort.pathSegment
             if (sortSegment != null) {
-                "https://itch.io/games/$sortSegment/platform-android.xml"
+                "https://itch.io/games/$sortSegment/platform-android$nsfwSegment.xml"
             } else {
-                "https://itch.io/games/platform-android.xml"
+                "https://itch.io/games/platform-android$nsfwSegment.xml"
             }
         }
         return if (page > 1) "$path?page=$page" else path
@@ -40,11 +45,13 @@ class RssCatalogParser @Inject constructor() {
     fun buildFeedUrl(
         sort: BrowseSort,
         tagSlug: String?,
-        page: Int = 1
+        page: Int = 1,
+        nsfwOnly: Boolean = false
     ): String = buildFeedUrl(
         sort = sort,
         tagSlugs = listOfNotNull(tagSlug),
-        page = page
+        page = page,
+        nsfwOnly = nsfwOnly
     )
 
     fun parseFeed(xmlContent: String): List<GameSummary> {

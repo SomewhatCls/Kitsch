@@ -2,10 +2,15 @@ package com.example.kitsch.feature.auth
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.kitsch.core.database.GameDetailDao
+import com.example.kitsch.core.installer.ApkInstaller
 import com.example.kitsch.data.api.ItchUserDto
 import com.example.kitsch.data.auth.AuthRepository
+import com.example.kitsch.data.settings.AppThemeMode
+import com.example.kitsch.data.settings.UserPreferences
 import com.example.kitsch.data.settings.UserPreferencesStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -15,14 +20,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class AuthUiState(
     val isAuthenticated: Boolean = false,
     val isLoading: Boolean = false,
     val user: ItchUserDto? = null,
-    val enableGamePageRecoloring: Boolean = true,
-    val errorMessage: String? = null
+    val preferences: UserPreferences = UserPreferences(),
+    val canInstallUnknownApps: Boolean = false,
+    val errorMessage: String? = null,
+    val snackbarMessage: String? = null
 )
 
 sealed interface AuthUiEvent {
@@ -31,16 +39,28 @@ sealed interface AuthUiEvent {
     data object RefreshProfile : AuthUiEvent
     data object SignOut : AuthUiEvent
     data object DismissError : AuthUiEvent
+    data object ClearSnackbar : AuthUiEvent
+    data object RefreshInstallPermission : AuthUiEvent
     data class SetGamePageRecoloring(val enabled: Boolean) : AuthUiEvent
+    data class SetThemeMode(val mode: AppThemeMode) : AuthUiEvent
+    data class SetUseDynamicColor(val enabled: Boolean) : AuthUiEvent
+    data class SetAllowNsfwContent(val enabled: Boolean) : AuthUiEvent
+    data class SetDownloadOnWifiOnly(val enabled: Boolean) : AuthUiEvent
+    data class SetDeleteApkAfterInstall(val enabled: Boolean) : AuthUiEvent
+    data object ClearCache : AuthUiEvent
 }
 
 @HiltViewModel
 class AuthViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val userPreferencesStore: UserPreferencesStore
+    private val userPreferencesStore: UserPreferencesStore,
+    private val gameDetailDao: GameDetailDao,
+    private val apkInstaller: ApkInstaller
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(AuthUiState())
+    private val _uiState = MutableStateFlow(
+        AuthUiState(canInstallUnknownApps = apkInstaller.canRequestPackageInstalls())
+    )
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
     private val _launchAuthUrl = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -51,15 +71,15 @@ class AuthViewModel @Inject constructor(
             combine(
                 authRepository.tokensFlow,
                 authRepository.lastAuthError,
-                userPreferencesStore.enableGamePageRecoloring
-            ) { tokens, authError, recoloringEnabled ->
-                Triple(tokens.isAuthenticated, authError, recoloringEnabled)
-            }.collect { (isAuthed, authError, recoloringEnabled) ->
+                userPreferencesStore.preferences
+            ) { tokens, authError, prefs ->
+                Triple(tokens.isAuthenticated, authError, prefs)
+            }.collect { (isAuthed, authError, prefs) ->
                 val wasAuthed = _uiState.value.isAuthenticated
                 _uiState.update { state ->
                     state.copy(
                         isAuthenticated = isAuthed,
-                        enableGamePageRecoloring = recoloringEnabled,
+                        preferences = prefs,
                         errorMessage = authError ?: state.errorMessage,
                         user = if (isAuthed) state.user else null
                     )
@@ -81,9 +101,50 @@ class AuthViewModel @Inject constructor(
                 authRepository.clearError()
                 _uiState.update { it.copy(errorMessage = null) }
             }
+            AuthUiEvent.ClearSnackbar -> {
+                _uiState.update { it.copy(snackbarMessage = null) }
+            }
+            AuthUiEvent.RefreshInstallPermission -> {
+                _uiState.update {
+                    it.copy(canInstallUnknownApps = apkInstaller.canRequestPackageInstalls())
+                }
+            }
             is AuthUiEvent.SetGamePageRecoloring -> {
                 viewModelScope.launch {
                     userPreferencesStore.setGamePageRecoloring(event.enabled)
+                }
+            }
+            is AuthUiEvent.SetThemeMode -> {
+                viewModelScope.launch {
+                    userPreferencesStore.setThemeMode(event.mode)
+                }
+            }
+            is AuthUiEvent.SetUseDynamicColor -> {
+                viewModelScope.launch {
+                    userPreferencesStore.setUseDynamicColor(event.enabled)
+                }
+            }
+            is AuthUiEvent.SetAllowNsfwContent -> {
+                viewModelScope.launch {
+                    userPreferencesStore.setAllowNsfwContent(event.enabled)
+                }
+            }
+            is AuthUiEvent.SetDownloadOnWifiOnly -> {
+                viewModelScope.launch {
+                    userPreferencesStore.setDownloadOnWifiOnly(event.enabled)
+                }
+            }
+            is AuthUiEvent.SetDeleteApkAfterInstall -> {
+                viewModelScope.launch {
+                    userPreferencesStore.setDeleteApkAfterInstall(event.enabled)
+                }
+            }
+            AuthUiEvent.ClearCache -> {
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        gameDetailDao.deleteAll()
+                    }
+                    _uiState.update { it.copy(snackbarMessage = "Cache cleared") }
                 }
             }
         }

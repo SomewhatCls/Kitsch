@@ -2,6 +2,7 @@ package com.example.kitsch.feature.navigation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.kitsch.data.settings.UserPreferences
 import com.example.kitsch.data.settings.UserPreferencesStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -14,10 +15,10 @@ class AppThemeViewModel @Inject constructor(
     userPreferencesStore: UserPreferencesStore
 ) : ViewModel() {
 
-    val enableGamePageRecoloring: StateFlow<Boolean> = userPreferencesStore.enableGamePageRecoloring
+    val preferences: StateFlow<UserPreferences> = userPreferencesStore.preferences
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = true
+            initialValue = UserPreferences()
         )
 }

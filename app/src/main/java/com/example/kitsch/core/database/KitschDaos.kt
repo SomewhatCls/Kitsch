@@ -16,6 +16,9 @@ interface GameDetailDao {
 
     @Query("DELETE FROM game_details WHERE fetchedAtMillis < :cutoffMillis")
     suspend fun deleteOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM game_details")
+    suspend fun deleteAll()
 }
 
 @Dao

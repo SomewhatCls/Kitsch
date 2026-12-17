@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import com.example.kitsch.core.database.InstalledGameDao
 import com.example.kitsch.core.database.InstalledGameEntity
+import com.example.kitsch.data.settings.UserPreferencesStore
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,9 @@ class InstallResultReceiver : BroadcastReceiver() {
 
     @Inject
     lateinit var installEventBus: InstallEventBus
+
+    @Inject
+    lateinit var userPreferencesStore: UserPreferencesStore
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_INSTALL_RESULT) return
@@ -39,7 +43,16 @@ class InstallResultReceiver : BroadcastReceiver() {
                 }
                 if (confirmationIntent != null) {
                     confirmationIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(confirmationIntent)
+                    runCatching {
+                        context.startActivity(confirmationIntent)
+                    }.onFailure { error ->
+                        installEventBus.emit(
+                            InstallOutcome.Failure(
+                                gameId = gameId,
+                                message = error.message ?: "Unable to open system installer"
+                            )
+                        )
+                    }
                 }
             }
 
@@ -75,8 +88,10 @@ class InstallResultReceiver : BroadcastReceiver() {
                                 )
                             )
                         }
-                        // Clean up APK from internal storage after successful install
-                        if (!apkPath.isNullOrBlank()) {
+                        val shouldDeleteApk = runCatching {
+                            userPreferencesStore.currentPreferences().deleteApkAfterInstall
+                        }.getOrDefault(true)
+                        if (shouldDeleteApk && !apkPath.isNullOrBlank()) {
                             runCatching { File(apkPath).delete() }
                         }
                         installEventBus.emit(InstallOutcome.Success(gameId = gameId, packageName = packageName))

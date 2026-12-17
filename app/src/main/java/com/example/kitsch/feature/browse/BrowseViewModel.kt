@@ -3,6 +3,7 @@ package com.example.kitsch.feature.browse
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kitsch.data.repository.CatalogRepository
+import com.example.kitsch.data.settings.UserPreferencesStore
 import com.example.kitsch.domain.model.BrowseSort
 import com.example.kitsch.domain.model.GameSummary
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -11,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -20,6 +22,7 @@ data class BrowseUiState(
     val games: List<GameSummary> = emptyList(),
     val selectedSort: BrowseSort = BrowseSort.POPULAR,
     val selectedTags: List<String> = emptyList(),
+    val allowNsfwContent: Boolean = false,
     val searchQuery: String = "",
     val isSearching: Boolean = false,
     val isLoading: Boolean = false,
@@ -46,7 +49,8 @@ sealed interface BrowseUiEvent {
 
 @HiltViewModel
 class BrowseViewModel @Inject constructor(
-    private val catalogRepository: CatalogRepository
+    private val catalogRepository: CatalogRepository,
+    private val userPreferencesStore: UserPreferencesStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BrowseUiState())
@@ -54,9 +58,31 @@ class BrowseViewModel @Inject constructor(
 
     private var loadJob: Job? = null
     private var searchDebounceJob: Job? = null
+    private var hasInitialized = false
 
     init {
-        loadInitialPage(isRefresh = false)
+        viewModelScope.launch {
+            userPreferencesStore.allowNsfwContent
+                .distinctUntilChanged()
+                .collect { allowNsfw ->
+                    val changed = hasInitialized && _uiState.value.allowNsfwContent != allowNsfw
+                    _uiState.update { current ->
+                        val cleanedTags = if (allowNsfw) {
+                            current.selectedTags
+                        } else {
+                            current.selectedTags.filterNot { it == "nsfw" || it == "adult" }
+                        }
+                        current.copy(
+                            allowNsfwContent = allowNsfw,
+                            selectedTags = cleanedTags
+                        )
+                    }
+                    if (!hasInitialized || changed) {
+                        hasInitialized = true
+                        loadInitialPage(isRefresh = false)
+                    }
+                }
+        }
     }
 
     fun onEvent(event: BrowseUiEvent) {
@@ -168,12 +194,17 @@ class BrowseViewModel @Inject constructor(
                 )
             }
             val result = if (state.isSearching && state.searchQuery.isNotBlank()) {
-                catalogRepository.searchAndroidGames(query = state.searchQuery, page = 1)
+                catalogRepository.searchAndroidGames(
+                    query = state.searchQuery,
+                    page = 1,
+                    allowNsfw = state.allowNsfwContent
+                )
             } else {
                 catalogRepository.fetchBrowsePage(
                     sort = state.selectedSort,
                     tagSlugs = state.selectedTags,
-                    page = 1
+                    page = 1,
+                    allowNsfw = state.allowNsfwContent
                 )
             }
             result.onSuccess { items ->
@@ -206,12 +237,17 @@ class BrowseViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
             val result = if (state.isSearching && state.searchQuery.isNotBlank()) {
-                catalogRepository.searchAndroidGames(query = state.searchQuery, page = nextPage)
+                catalogRepository.searchAndroidGames(
+                    query = state.searchQuery,
+                    page = nextPage,
+                    allowNsfw = state.allowNsfwContent
+                )
             } else {
                 catalogRepository.fetchBrowsePage(
                     sort = state.selectedSort,
                     tagSlugs = state.selectedTags,
-                    page = nextPage
+                    page = nextPage,
+                    allowNsfw = state.allowNsfwContent
                 )
             }
             result.onSuccess { newItems ->

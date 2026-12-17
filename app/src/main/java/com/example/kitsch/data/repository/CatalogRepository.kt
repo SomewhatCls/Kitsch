@@ -6,6 +6,8 @@ import com.example.kitsch.data.scraper.RssCatalogParser
 import com.example.kitsch.domain.model.BrowseSort
 import com.example.kitsch.domain.model.GameSummary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,27 +26,92 @@ class CatalogRepository @Inject constructor(
     suspend fun fetchBrowsePage(
         sort: BrowseSort,
         tagSlugs: List<String> = emptyList(),
-        page: Int = 1
+        page: Int = 1,
+        allowNsfw: Boolean = false
     ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
         runCatching {
-            val url = rssCatalogParser.buildFeedUrl(sort = sort, tagSlugs = tagSlugs, page = page)
-            val request = Request.Builder()
-                .url(url)
-                .header("Accept", "application/rss+xml, application/xml, text/xml")
-                .build()
-            okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("Failed to fetch catalog (HTTP ${response.code})")
+            val normalizedTags = if (allowNsfw) {
+                tagSlugs
+            } else {
+                tagSlugs.filterNot { it.equals("nsfw", ignoreCase = true) || it.equals("adult", ignoreCase = true) }
+            }
+            val explicitNsfwTag = normalizedTags.any { it.equals("nsfw", ignoreCase = true) }
+
+            if (!allowNsfw || explicitNsfwTag) {
+                val url = rssCatalogParser.buildFeedUrl(
+                    sort = sort,
+                    tagSlugs = normalizedTags,
+                    page = page,
+                    nsfwOnly = explicitNsfwTag
+                )
+                fetchAndParseRss(url)
+            } else {
+                // When NSFW is allowed, fetch both standard and NSFW feeds in parallel and interleave.
+                coroutineScope {
+                    val sfwDeferred = async {
+                        val url = rssCatalogParser.buildFeedUrl(
+                            sort = sort,
+                            tagSlugs = normalizedTags,
+                            page = page,
+                            nsfwOnly = false
+                        )
+                        fetchAndParseRss(url)
+                    }
+                    val nsfwDeferred = async {
+                        runCatching {
+                            val url = rssCatalogParser.buildFeedUrl(
+                                sort = sort,
+                                tagSlugs = normalizedTags,
+                                page = page,
+                                nsfwOnly = true
+                            )
+                            fetchAndParseRss(url)
+                        }.getOrDefault(emptyList())
+                    }
+                    interleaveDeduplicated(sfwDeferred.await(), nsfwDeferred.await())
                 }
-                val body = response.body.string()
-                rssCatalogParser.parseFeed(body)
             }
         }
     }
 
+    private fun fetchAndParseRss(url: String): List<GameSummary> {
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/rss+xml, application/xml, text/xml")
+            .build()
+        return okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("Failed to fetch catalog (HTTP ${response.code})")
+            }
+            val body = response.body.string()
+            rssCatalogParser.parseFeed(body)
+        }
+    }
+
+    private fun interleaveDeduplicated(
+        primary: List<GameSummary>,
+        secondary: List<GameSummary>
+    ): List<GameSummary> {
+        if (secondary.isEmpty()) return primary
+        if (primary.isEmpty()) return secondary
+        val seen = HashSet<String>(primary.size + secondary.size)
+        val merged = ArrayList<GameSummary>(primary.size + secondary.size)
+        val maxLen = maxOf(primary.size, secondary.size)
+        for (i in 0 until maxLen) {
+            if (i < primary.size && seen.add(primary[i].url)) {
+                merged.add(primary[i])
+            }
+            if (i < secondary.size && seen.add(secondary[i].url)) {
+                merged.add(secondary[i])
+            }
+        }
+        return merged
+    }
+
     suspend fun searchAndroidGames(
         query: String,
-        page: Int = 1
+        page: Int = 1,
+        allowNsfw: Boolean = false
     ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext Result.success(emptyList())
@@ -96,16 +163,25 @@ class CatalogRepository @Inject constructor(
                     error("Search failed (HTTP ${response.code})")
                 }
                 val html = response.body.string()
-                val allCards = parseHtmlSearchCards(html)
+                val allCards = parseHtmlSearchCards(html = html, allowNsfw = allowNsfw)
                 val androidCards = allCards.filter { it.isAndroid }
                 androidCards.ifEmpty { allCards }
             }
         }
     }
 
-    internal fun parseHtmlSearchCards(html: String): List<GameSummary> {
+    internal fun parseHtmlSearchCards(
+        html: String,
+        allowNsfw: Boolean = false
+    ): List<GameSummary> {
         val doc = Jsoup.parse(html)
         return doc.select("[data-game_id]").mapNotNull { card ->
+            if (!allowNsfw) {
+                val isNsfwCard = card.hasClass("nsfw") ||
+                    card.selectFirst(".nsfw_flag, .adult_flag, .gif_overlay_nsfw") != null ||
+                    card.attr("data-nsfw").equals("true", ignoreCase = true)
+                if (isNsfwCard) return@mapNotNull null
+            }
             val gameId = card.attr("data-game_id").toLongOrNull() ?: 0L
             val titleLink = card.selectFirst(".game_title a, a.title") ?: return@mapNotNull null
             val title = rssCatalogParser.sanitizeTitle(titleLink.text())

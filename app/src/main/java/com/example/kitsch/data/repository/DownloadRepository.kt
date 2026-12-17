@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.example.kitsch.core.database.DownloadTaskDao
 import com.example.kitsch.core.database.DownloadTaskEntity
+import com.example.kitsch.data.settings.UserPreferencesStore
 import com.example.kitsch.domain.model.GameUpload
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,8 @@ import javax.inject.Singleton
 @Singleton
 class DownloadRepository @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val downloadTaskDao: DownloadTaskDao
+    private val downloadTaskDao: DownloadTaskDao,
+    private val userPreferencesStore: UserPreferencesStore
 ) {
     private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
 
@@ -39,10 +41,12 @@ class DownloadRepository @Inject constructor(
         upload: GameUpload,
         downloadKeyId: Long?
     ): String = withContext(Dispatchers.IO) {
+        val wifiOnly = userPreferencesStore.currentPreferences().downloadOnWifiOnly
+        val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
         val request = OneTimeWorkRequestBuilder<ApkDownloadWorker>()
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiredNetworkType(networkType)
                     .build()
             )
             .setInputData(

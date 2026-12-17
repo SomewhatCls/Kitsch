@@ -45,6 +45,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.example.kitsch.core.designsystem.animateColorSchemeAsState
 import com.example.kitsch.core.designsystem.withGamePageTheme
+import com.example.kitsch.data.settings.AppThemeMode
 import com.example.kitsch.domain.model.GamePageTheme
 import com.example.kitsch.feature.auth.AuthScreen
 import com.example.kitsch.feature.browse.BrowseScreen
@@ -60,7 +61,13 @@ fun KitschApp(
     val context = LocalContext.current
     val view = LocalView.current
     val systemDark = isSystemInDarkTheme()
-    val enableGamePageRecoloring by themeViewModel.enableGamePageRecoloring.collectAsStateWithLifecycle()
+    val preferences by themeViewModel.preferences.collectAsStateWithLifecycle()
+    val enableGamePageRecoloring = preferences.enableGamePageRecoloring
+    val baseDark = when (preferences.themeMode) {
+        AppThemeMode.SYSTEM -> systemDark
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
 
     val topLevelBackStack = remember { TopLevelBackStack<NavKey>(KitschNavKey.Browse) }
     var pendingBrowseTag by remember { mutableStateOf<String?>(null) }
@@ -86,14 +93,14 @@ fun KitschApp(
 
     // Keep system status bar & navigation bar icon contrast synced to the animated surface
     val isDarkSurface = targetColorScheme.surface.luminance() < 0.35f
-    DisposableEffect(view, isDarkSurface, systemDark) {
+    DisposableEffect(view, isDarkSurface, baseDark) {
         val window = (view.context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.isAppearanceLightStatusBars = !isDarkSurface
         controller?.isAppearanceLightNavigationBars = !isDarkSurface
         onDispose {
-            controller?.isAppearanceLightStatusBars = !systemDark
-            controller?.isAppearanceLightNavigationBars = !systemDark
+            controller?.isAppearanceLightStatusBars = !baseDark
+            controller?.isAppearanceLightNavigationBars = !baseDark
         }
     }
 
@@ -105,13 +112,21 @@ fun KitschApp(
     val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>(directive = directive)
 
     val openUnknownSourcesSettings: () -> Unit = {
-        val intent = Intent(
+        val manageIntent = Intent(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             "package:${context.packageName}".toUri()
         ).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(manageIntent) }.onFailure {
+            val detailsIntent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                "package:${context.packageName}".toUri()
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(detailsIntent) }
+        }
     }
 
     val launchPackage: (String) -> Unit = { packageName ->
@@ -260,7 +275,9 @@ fun KitschApp(
                         )
                     }
                     entry<KitschNavKey.Settings> {
-                        AuthScreen()
+                        AuthScreen(
+                            onOpenUnknownSourcesSettings = openUnknownSourcesSettings
+                        )
                     }
                 }
             )
