@@ -30,6 +30,22 @@ import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
 
+sealed interface PendingExternalDownload {
+    val host: String?
+
+    data class Upload(
+        val upload: GameUpload,
+        val downloadKeyId: Long?,
+        val isUpdate: Boolean,
+        override val host: String? = upload.externalHost
+    ) : PendingExternalDownload
+
+    data class Captured(
+        val event: GameDetailUiEvent.CapturedExternalDownload,
+        override val host: String?
+    ) : PendingExternalDownload
+}
+
 data class GameDetailUiState(
     val gameUrl: String = "",
     val fallbackTitle: String = "",
@@ -38,11 +54,13 @@ data class GameDetailUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val installState: InstallState = InstallState.Checking,
+    val downloadSizeBytes: Long? = null,
     val isAuthenticated: Boolean = false,
     val collections: List<CollectionSummary> = emptyList(),
     val isLoadingCollections: Boolean = false,
     val collectionsError: String? = null,
     val showCollectionSheet: Boolean = false,
+    val pendingExternalDownload: PendingExternalDownload? = null,
     val snackbarMessage: String? = null
 )
 
@@ -60,6 +78,9 @@ sealed interface GameDetailUiEvent {
     data object DismissCollectionSheet : GameDetailUiEvent
     data class AddToCollection(val collectionId: Long) : GameDetailUiEvent
     data object PrimaryAction : GameDetailUiEvent
+    data object Uninstall : GameDetailUiEvent
+    data object ConfirmExternalDownload : GameDetailUiEvent
+    data object DismissExternalDownload : GameDetailUiEvent
     data object ResumeRefreshOwnership : GameDetailUiEvent
     data object ClearSnackbar : GameDetailUiEvent
     data class CapturedExternalDownload(
@@ -75,6 +96,7 @@ sealed interface GameDetailEffect {
     data class OpenCustomTab(val url: String) : GameDetailEffect
     data class OpenDownloadCaptureWebView(val url: String) : GameDetailEffect
     data class LaunchPackage(val packageName: String) : GameDetailEffect
+    data class UninstallPackage(val packageName: String) : GameDetailEffect
     data class RequestInstallApk(
         val apkFilePath: String,
         val gameId: Long,
@@ -83,6 +105,7 @@ sealed interface GameDetailEffect {
         val channelName: String?
     ) : GameDetailEffect
     data object RequestUnknownSourcesPermission : GameDetailEffect
+    data object RequestNotificationPermission : GameDetailEffect
     data object NavigateToAuth : GameDetailEffect
 }
 
@@ -108,6 +131,7 @@ class GameDetailViewModel @Inject constructor(
     private var latestDownloadTask: DownloadTaskEntity? = null
     private var downloadObserveJob: Job? = null
     private var awaitingPurchaseReturn: Boolean = false
+    private var confirmedExternalForGameId: Long? = null
 
     init {
         viewModelScope.launch {
@@ -175,6 +199,11 @@ class GameDetailViewModel @Inject constructor(
             }
             is GameDetailUiEvent.AddToCollection -> addGameToCollection(event.collectionId)
             GameDetailUiEvent.PrimaryAction -> handlePrimaryAction()
+            GameDetailUiEvent.Uninstall -> handleUninstall()
+            GameDetailUiEvent.ConfirmExternalDownload -> confirmExternalDownload()
+            GameDetailUiEvent.DismissExternalDownload -> {
+                _uiState.update { it.copy(pendingExternalDownload = null) }
+            }
             GameDetailUiEvent.ResumeRefreshOwnership -> handleResume()
             GameDetailUiEvent.ClearSnackbar -> _uiState.update { it.copy(snackbarMessage = null) }
             is GameDetailUiEvent.CapturedExternalDownload -> handleCapturedExternalDownload(event)
@@ -305,7 +334,14 @@ class GameDetailViewModel @Inject constructor(
             activeDownload = downloadSnapshot,
             installed = installed
         )
-        _uiState.update { it.copy(installState = resolved) }
+        val sizeBytes = cachedUploads.firstOrNull()?.sizeBytes?.takeIf { it > 0L }
+            ?: task?.totalBytes?.takeIf { it > 0L }
+        _uiState.update {
+            it.copy(
+                installState = resolved,
+                downloadSizeBytes = sizeBytes
+            )
+        }
     }
 
     private fun handlePrimaryAction() {
@@ -322,39 +358,43 @@ class GameDetailViewModel @Inject constructor(
                 _effects.tryEmit(GameDetailEffect.OpenDownloadCaptureWebView(detail.url))
             }
             is InstallState.DownloadAvailable -> {
-                viewModelScope.launch {
-                    runCatching {
-                        downloadRepository.enqueueDownload(
-                            gameId = detail.gameId,
-                            gameUrl = detail.url,
-                            title = detail.title,
-                            coverUrl = detail.coverUrl,
-                            upload = state.upload,
-                            downloadKeyId = state.downloadKeyId
+                if (state.upload.isExternal) {
+                    _uiState.update {
+                        it.copy(
+                            pendingExternalDownload = PendingExternalDownload.Upload(
+                                upload = state.upload,
+                                downloadKeyId = state.downloadKeyId,
+                                isUpdate = false
+                            )
                         )
-                    }.onSuccess {
-                        _uiState.update { it.copy(snackbarMessage = "Downloading ${state.upload.filename}...") }
-                    }.onFailure { error ->
-                        _uiState.update { it.copy(snackbarMessage = error.message ?: "Unable to start download") }
                     }
+                } else {
+                    startUploadDownload(
+                        detail = detail,
+                        upload = state.upload,
+                        downloadKeyId = state.downloadKeyId,
+                        isUpdate = false
+                    )
                 }
             }
             is InstallState.UpdateAvailable -> {
-                viewModelScope.launch {
-                    runCatching {
-                        downloadRepository.enqueueDownload(
-                            gameId = detail.gameId,
-                            gameUrl = detail.url,
-                            title = detail.title,
-                            coverUrl = detail.coverUrl,
-                            upload = state.upload,
-                            downloadKeyId = state.downloadKeyId
+                if (state.upload.isExternal) {
+                    _uiState.update {
+                        it.copy(
+                            pendingExternalDownload = PendingExternalDownload.Upload(
+                                upload = state.upload,
+                                downloadKeyId = state.downloadKeyId,
+                                isUpdate = true
+                            )
                         )
-                    }.onSuccess {
-                        _uiState.update { it.copy(snackbarMessage = "Downloading update...") }
-                    }.onFailure { error ->
-                        _uiState.update { it.copy(snackbarMessage = error.message ?: "Unable to start update") }
                     }
+                } else {
+                    startUploadDownload(
+                        detail = detail,
+                        upload = state.upload,
+                        downloadKeyId = state.downloadKeyId,
+                        isUpdate = true
+                    )
                 }
             }
             is InstallState.ReadyToInstall -> {
@@ -386,6 +426,17 @@ class GameDetailViewModel @Inject constructor(
                 _effects.tryEmit(GameDetailEffect.LaunchPackage(state.packageName))
             }
             InstallState.Checking, is InstallState.Downloading, InstallState.Installing -> Unit
+        }
+    }
+
+    private fun handleUninstall() {
+        val packageName = when (val state = _uiState.value.installState) {
+            is InstallState.Installed -> state.packageName
+            is InstallState.UpdateAvailable -> state.packageName
+            else -> null
+        } ?: return
+        if (packageName.isNotBlank()) {
+            _effects.tryEmit(GameDetailEffect.UninstallPackage(packageName))
         }
     }
 
@@ -434,9 +485,72 @@ class GameDetailViewModel @Inject constructor(
         }
     }
 
+    private fun confirmExternalDownload() {
+        val pending = _uiState.value.pendingExternalDownload ?: return
+        val detail = _uiState.value.detail ?: return
+        _uiState.update { it.copy(pendingExternalDownload = null) }
+        confirmedExternalForGameId = detail.gameId
+        when (pending) {
+            is PendingExternalDownload.Upload -> startUploadDownload(
+                detail = detail,
+                upload = pending.upload,
+                downloadKeyId = pending.downloadKeyId,
+                isUpdate = pending.isUpdate
+            )
+            is PendingExternalDownload.Captured -> enqueueCapturedDownload(detail, pending.event)
+        }
+    }
+
+    private fun startUploadDownload(
+        detail: GameDetail,
+        upload: GameUpload,
+        downloadKeyId: Long?,
+        isUpdate: Boolean
+    ) {
+        _effects.tryEmit(GameDetailEffect.RequestNotificationPermission)
+        viewModelScope.launch {
+            runCatching {
+                downloadRepository.enqueueDownload(
+                    gameId = detail.gameId,
+                    gameUrl = detail.url,
+                    title = detail.title,
+                    coverUrl = detail.coverUrl,
+                    upload = upload,
+                    downloadKeyId = downloadKeyId
+                )
+            }.onSuccess {
+                val message = if (isUpdate) "Downloading update..." else "Downloading ${detail.title}..."
+                _uiState.update { it.copy(snackbarMessage = message) }
+            }.onFailure { error ->
+                val fallback = if (isUpdate) "Unable to start update" else "Unable to start download"
+                _uiState.update { it.copy(snackbarMessage = error.message ?: fallback) }
+            }
+        }
+    }
+
     private fun handleCapturedExternalDownload(event: GameDetailUiEvent.CapturedExternalDownload) {
         val detail = _uiState.value.detail ?: return
+        val isExternal = UploadResolver.isExternalDownloadUrl(event.url)
+        if (isExternal && confirmedExternalForGameId != detail.gameId) {
+            _uiState.update {
+                it.copy(
+                    pendingExternalDownload = PendingExternalDownload.Captured(
+                        event = event,
+                        host = UploadResolver.extractHost(event.url)
+                    )
+                )
+            }
+            return
+        }
+        enqueueCapturedDownload(detail, event)
+    }
+
+    private fun enqueueCapturedDownload(
+        detail: GameDetail,
+        event: GameDetailUiEvent.CapturedExternalDownload
+    ) {
         val preferredUpload = cachedUploads.firstOrNull()
+        _effects.tryEmit(GameDetailEffect.RequestNotificationPermission)
         viewModelScope.launch {
             runCatching {
                 downloadRepository.enqueueDirectDownload(
@@ -455,7 +569,7 @@ class GameDetailViewModel @Inject constructor(
                     userAgent = event.userAgent
                 )
             }.onSuccess {
-                _uiState.update { it.copy(snackbarMessage = "Downloading ${event.filename}...") }
+                _uiState.update { it.copy(snackbarMessage = "Downloading ${detail.title}...") }
             }.onFailure { error ->
                 _uiState.update { it.copy(snackbarMessage = error.message ?: "Unable to start download") }
             }

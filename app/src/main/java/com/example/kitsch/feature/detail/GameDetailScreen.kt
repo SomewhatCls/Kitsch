@@ -1,11 +1,19 @@
 package com.example.kitsch.feature.detail
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -49,6 +57,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.PlayArrow
@@ -56,8 +65,10 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -68,6 +79,7 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -176,6 +188,14 @@ fun GameDetailScreen(
     }
 
     var captureWebViewUrl by remember { mutableStateOf<String?>(null) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+    val uninstallLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onEvent(GameDetailUiEvent.ResumeRefreshOwnership)
+    }
 
     LaunchedEffect(Unit) {
         viewModel.effects.collect { effect ->
@@ -183,8 +203,25 @@ fun GameDetailScreen(
                 is GameDetailEffect.OpenCustomTab -> CustomTabsLauncher.launch(context, effect.url)
                 is GameDetailEffect.OpenDownloadCaptureWebView -> captureWebViewUrl = effect.url
                 is GameDetailEffect.LaunchPackage -> onLaunchPackage(effect.packageName)
+                is GameDetailEffect.UninstallPackage -> {
+                    val intent = Intent(
+                        Intent.ACTION_DELETE,
+                        "package:${effect.packageName}".toUri()
+                    )
+                    runCatching { uninstallLauncher.launch(intent) }
+                }
                 is GameDetailEffect.RequestInstallApk -> onInstallApkRequest(effect)
                 GameDetailEffect.RequestUnknownSourcesPermission -> onRequestUnknownSources()
+                GameDetailEffect.RequestNotificationPermission -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
                 GameDetailEffect.NavigateToAuth -> onNavigateToAuth()
             }
         }
@@ -399,6 +436,30 @@ fun GameDetailScreen(
                                             }
                                         }
                                     }
+                                    uiState.downloadSizeBytes?.let { bytes ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            shape = CircleShape,
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Download,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = formatFileSize(bytes),
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 when (val currentInstall = uiState.installState) {
@@ -585,6 +646,17 @@ fun GameDetailScreen(
                                 Text(ctaLabel)
                             }
 
+                            if (uiState.installState is InstallState.Installed ||
+                                uiState.installState is InstallState.UpdateAvailable
+                            ) {
+                                IconButton(onClick = { viewModel.onEvent(GameDetailUiEvent.Uninstall) }) {
+                                    Icon(
+                                        Icons.Default.DeleteOutline,
+                                        contentDescription = "Uninstall"
+                                    )
+                                }
+                            }
+
                             IconButton(onClick = { viewModel.onEvent(GameDetailUiEvent.OpenCollectionSheet) }) {
                                 Icon(Icons.Default.BookmarkAdd, contentDescription = "Add to collection")
                             }
@@ -709,6 +781,33 @@ fun GameDetailScreen(
                     )
                 },
                 onDismiss = { captureWebViewUrl = null }
+            )
+        }
+        uiState.pendingExternalDownload?.let { pending ->
+            val hostNote = pending.host?.let { " ($it)" }.orEmpty()
+            AlertDialog(
+                onDismissRequest = { viewModel.onEvent(GameDetailUiEvent.DismissExternalDownload) },
+                title = { Text("External download") },
+                text = {
+                    Text(
+                        "This download is fetched from an external source outside itch.io$hostNote. " +
+                            "Only continue if you trust the creator."
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { viewModel.onEvent(GameDetailUiEvent.ConfirmExternalDownload) }
+                    ) {
+                        Text("Download")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { viewModel.onEvent(GameDetailUiEvent.DismissExternalDownload) }
+                    ) {
+                        Text("Cancel")
+                    }
+                }
             )
         }
 }
@@ -1079,6 +1178,7 @@ private fun DownloadCaptureWebViewDialog(
 ) {
     var currentUrl by remember(url) { mutableStateOf(url) }
     var captured by remember(url) { mutableStateOf(false) }
+    var isLoadingPage by remember(url) { mutableStateOf(true) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1102,15 +1202,31 @@ private fun DownloadCaptureWebViewDialog(
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Close")
                     }
-                    Text(
-                        text = currentUrl.substringAfter("://").substringBefore("/").ifBlank { "External download" },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = currentUrl.substringAfter("://").substringBefore("/").ifBlank { "External download" },
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Tap the download link to download in Kitsch",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                HorizontalDivider()
+                if (isLoadingPage) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                    )
+                } else {
+                    HorizontalDivider()
+                }
 
                 var webViewRef by remember { mutableStateOf<WebView?>(null) }
                 DisposableEffect(Unit) {
@@ -1142,12 +1258,14 @@ private fun DownloadCaptureWebViewDialog(
                                     val nextUrl = request?.url?.toString() ?: return false
                                     if (nextUrl.startsWith("http://") || nextUrl.startsWith("https://")) {
                                         currentUrl = nextUrl
+                                        isLoadingPage = true
                                         return false
                                     }
                                     return true
                                 }
 
                                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                                    isLoadingPage = false
                                     if (!finishedUrl.isNullOrBlank()) {
                                         currentUrl = finishedUrl
                                     }
@@ -1183,6 +1301,18 @@ private fun DownloadCaptureWebViewDialog(
                 )
             }
         }
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1.0 -> "${"%.2f".format(gb)} GB"
+        mb >= 100.0 -> "${"%.0f".format(mb)} MB"
+        mb >= 1.0 -> "${"%.1f".format(mb)} MB"
+        else -> "${"%.0f".format(kb.coerceAtLeast(1.0))} KB"
     }
 }
 

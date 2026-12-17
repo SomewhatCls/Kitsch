@@ -207,4 +207,40 @@ class UploadResolverTest {
         assertTrue(installed is InstallState.Installed)
         assertEquals("com.dev.cool", (installed as InstallState.Installed).packageName)
     }
+
+    @Test
+    fun `marks external storage uploads and classifies external download hosts`() {
+        val uploads = resolver.filterAndroidApkUploads(
+            listOf(
+                ItchUploadDto(
+                    id = 10,
+                    gameId = 1,
+                    filename = "https://www.youngnaughty.net/dl/game.apk",
+                    displayName = "Android APK",
+                    storage = "external",
+                    traits = listOf("p_android")
+                ),
+                ItchUploadDto(
+                    id = 11,
+                    gameId = 1,
+                    filename = "hosted_game.apk",
+                    storage = "hosted",
+                    pAndroid = true
+                )
+            )
+        )
+        assertEquals(2, uploads.size)
+        val hosted = uploads.first { it.id == 11L }
+        val external = uploads.first { it.id == 10L }
+        assertEquals(false, hosted.isExternal)
+        assertEquals(null, hosted.externalHost)
+        assertEquals(true, external.isExternal)
+        assertEquals("youngnaughty.net", external.externalHost)
+
+        assertEquals(false, UploadResolver.isExternalDownloadUrl("https://cdn.itch.zone/upload/game.apk"))
+        assertEquals(false, UploadResolver.isExternalDownloadUrl("https://itch.io/download/123"))
+        assertEquals(false, UploadResolver.isExternalDownloadUrl("https://w3g3a5v6.ssl.hwcdn.net/file.apk"))
+        assertEquals(true, UploadResolver.isExternalDownloadUrl("https://youngnaughty.net/game.apk"))
+        assertEquals(true, UploadResolver.isExternalDownloadUrl("https://pub-12345.r2.dev/game.apk"))
+    }
 }

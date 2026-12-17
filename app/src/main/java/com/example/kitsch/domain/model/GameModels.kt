@@ -133,7 +133,9 @@ data class GameUpload(
     val channelName: String?,
     val buildId: Long?,
     val userVersion: String?,
-    val updatedAt: String?
+    val updatedAt: String?,
+    val isExternal: Boolean = false,
+    val externalHost: String? = null
 )
 
 sealed interface InstallState {

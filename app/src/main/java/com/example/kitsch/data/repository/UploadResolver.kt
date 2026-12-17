@@ -50,6 +50,9 @@ class UploadResolver @Inject constructor() {
                     .thenByDescending { it.size }
             )
             .map { dto ->
+                val isExternal = dto.storage.equals("external", ignoreCase = true) ||
+                    dto.filename.startsWith("http://", ignoreCase = true) ||
+                    dto.filename.startsWith("https://", ignoreCase = true)
                 GameUpload(
                     id = dto.id,
                     gameId = dto.gameId,
@@ -60,7 +63,9 @@ class UploadResolver @Inject constructor() {
                     channelName = dto.channelName,
                     buildId = dto.buildId ?: dto.build?.id,
                     userVersion = dto.build?.userVersion,
-                    updatedAt = dto.updatedAt ?: dto.build?.updatedAt
+                    updatedAt = dto.updatedAt ?: dto.build?.updatedAt,
+                    isExternal = isExternal,
+                    externalHost = if (isExternal) extractHost(dto.filename) else null
                 )
             }
             .toList()
@@ -172,5 +177,25 @@ class UploadResolver @Inject constructor() {
             "audio_assets",
             "mods"
         )
+        private val ITCH_HOST_SUFFIXES = listOf("itch.io", "itch.zone", "hwcdn.net")
+
+        fun extractHost(url: String?): String? {
+            if (url.isNullOrBlank()) return null
+            if (!url.startsWith("http://", ignoreCase = true) &&
+                !url.startsWith("https://", ignoreCase = true)
+            ) {
+                return null
+            }
+            return runCatching {
+                java.net.URI(url).host?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
+
+        fun isExternalDownloadUrl(url: String?): Boolean {
+            val host = extractHost(url) ?: return false
+            return ITCH_HOST_SUFFIXES.none { suffix ->
+                host == suffix || host.endsWith(".$suffix")
+            }
+        }
     }
 }
