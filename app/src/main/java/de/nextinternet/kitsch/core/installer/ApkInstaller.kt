@@ -17,7 +17,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 sealed interface InstallOutcome {
-    data class Success(val gameId: Long, val packageName: String) : InstallOutcome
+    data class Success(
+        val gameId: Long,
+        val packageName: String,
+        val isUpdate: Boolean = false
+    ) : InstallOutcome
     data class Failure(val gameId: Long, val message: String) : InstallOutcome
 }
 

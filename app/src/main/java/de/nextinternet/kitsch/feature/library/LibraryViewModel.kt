@@ -322,11 +322,23 @@ class LibraryViewModel @Inject constructor(
             installEventBus.events.collect { outcome ->
                 when (outcome) {
                     is InstallOutcome.Success -> {
+                        if (outcome.gameId == de.nextinternet.kitsch.core.installer.InstallResultReceiver.SELF_UPDATE_GAME_ID) {
+                            return@collect
+                        }
                         libraryRepository.syncInstalledGames()
                         _uiState.update { state ->
+                            val shouldNotifyUpdate = outcome.isUpdate || outcome.gameId in state.availableUpdates
+                            val updatedTitle = state.installedGames.firstOrNull {
+                                it.packageName == outcome.packageName ||
+                                    (outcome.gameId > 0L && it.gameId == outcome.gameId)
+                            }?.title
                             state.copy(
                                 availableUpdates = state.availableUpdates - outcome.gameId,
-                                snackbarMessage = "Updated ${outcome.packageName}"
+                                snackbarMessage = if (shouldNotifyUpdate) {
+                                    "Updated ${updatedTitle ?: outcome.packageName}"
+                                } else {
+                                    state.snackbarMessage
+                                }
                             )
                         }
                     }

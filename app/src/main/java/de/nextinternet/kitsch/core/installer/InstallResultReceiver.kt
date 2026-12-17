@@ -85,11 +85,24 @@ class InstallResultReceiver : BroadcastReceiver() {
                             if (!apkPath.isNullOrBlank()) {
                                 runCatching { File(apkPath).delete() }
                             }
-                            installEventBus.emit(InstallOutcome.Success(gameId = SELF_UPDATE_GAME_ID, packageName = packageName))
+                            installEventBus.emit(
+                                InstallOutcome.Success(
+                                    gameId = SELF_UPDATE_GAME_ID,
+                                    packageName = packageName,
+                                    isUpdate = true
+                                )
+                            )
                         } else {
+                            val existingInstalled = if (packageName.isNotBlank()) {
+                                installedGameDao.getByPackageName(packageName)
+                                    ?: if (gameId > 0L) installedGameDao.getByGameId(gameId) else null
+                            } else {
+                                null
+                            }
+                            val isUpdate = existingInstalled != null
                             if (packageName.isNotBlank()) {
                                 val cachedThemeJson = gameDetailDao.getByUrl(gameUrl)?.pageThemeJson
-                                    ?: installedGameDao.getByGameId(gameId)?.pageThemeJson
+                                    ?: existingInstalled?.pageThemeJson
                                 installedGameDao.upsert(
                                     InstalledGameEntity(
                                         gameId = gameId,
@@ -119,7 +132,13 @@ class InstallResultReceiver : BroadcastReceiver() {
                                     updatedAtMillis = System.currentTimeMillis()
                                 )
                             }
-                            installEventBus.emit(InstallOutcome.Success(gameId = gameId, packageName = packageName))
+                            installEventBus.emit(
+                                InstallOutcome.Success(
+                                    gameId = gameId,
+                                    packageName = packageName,
+                                    isUpdate = isUpdate
+                                )
+                            )
                         }
                     } finally {
                         pendingResult.finish()
