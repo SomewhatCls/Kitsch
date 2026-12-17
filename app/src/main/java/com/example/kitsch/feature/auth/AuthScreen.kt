@@ -454,17 +454,6 @@ fun AuthScreen(
                             }
                         }
                     )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(horizontal = 20.dp)
-                    )
-                    SettingsSwitchRow(
-                        icon = Icons.Default.AutoAwesome,
-                        title = "Hide AI-generated games",
-                        subtitle = "Filter out games tagged with AI art or assets",
-                        checked = prefs.hideAiGames,
-                        onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetHideAiGames(it)) }
-                    )
                 }
             }
 

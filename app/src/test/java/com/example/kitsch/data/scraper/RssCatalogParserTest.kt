@@ -125,16 +125,4 @@ class RssCatalogParserTest {
         sb.append("</channel></rss>")
         return sb.toString()
     }
-
-    @Test
-    fun `buildFeedUrl appends exclude=ai when requested`() {
-        assertEquals(
-            "https://itch.io/games/platform-android.xml?exclude=ai",
-            parser.buildFeedUrl(BrowseSort.POPULAR, excludeAi = true)
-        )
-        assertEquals(
-            "https://itch.io/games/newest/platform-android/nsfw.xml?page=2&exclude=ai",
-            parser.buildFeedUrl(BrowseSort.NEWEST, page = 2, nsfwOnly = true, excludeAi = true)
-        )
-    }
 }

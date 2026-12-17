@@ -45,7 +45,6 @@ sealed interface AuthUiEvent {
     data class SetThemeMode(val mode: AppThemeMode) : AuthUiEvent
     data class SetUseDynamicColor(val enabled: Boolean) : AuthUiEvent
     data class SetAllowNsfwContent(val enabled: Boolean) : AuthUiEvent
-    data class SetHideAiGames(val enabled: Boolean) : AuthUiEvent
     data class SetDownloadOnWifiOnly(val enabled: Boolean) : AuthUiEvent
     data class SetDeleteApkAfterInstall(val enabled: Boolean) : AuthUiEvent
     data object ClearCache : AuthUiEvent
@@ -128,11 +127,6 @@ class AuthViewModel @Inject constructor(
             is AuthUiEvent.SetAllowNsfwContent -> {
                 viewModelScope.launch {
                     userPreferencesStore.setAllowNsfwContent(event.enabled)
-                }
-            }
-            is AuthUiEvent.SetHideAiGames -> {
-                viewModelScope.launch {
-                    userPreferencesStore.setHideAiGames(event.enabled)
                 }
             }
             is AuthUiEvent.SetDownloadOnWifiOnly -> {

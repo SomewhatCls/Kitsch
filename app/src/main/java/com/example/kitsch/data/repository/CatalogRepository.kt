@@ -27,8 +27,7 @@ class CatalogRepository @Inject constructor(
         sort: BrowseSort,
         tagSlugs: List<String> = emptyList(),
         page: Int = 1,
-        allowNsfw: Boolean = false,
-        hideAiGames: Boolean = false
+        allowNsfw: Boolean = false
     ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
         runCatching {
             val normalizedTags = if (allowNsfw) {
@@ -43,8 +42,7 @@ class CatalogRepository @Inject constructor(
                     sort = sort,
                     tagSlugs = normalizedTags,
                     page = page,
-                    nsfwOnly = explicitNsfwTag,
-                    excludeAi = hideAiGames
+                    nsfwOnly = explicitNsfwTag
                 )
                 fetchAndParseRss(url)
             } else {
@@ -55,8 +53,7 @@ class CatalogRepository @Inject constructor(
                             sort = sort,
                             tagSlugs = normalizedTags,
                             page = page,
-                            nsfwOnly = false,
-                            excludeAi = hideAiGames
+                            nsfwOnly = false
                         )
                         fetchAndParseRss(url)
                     }
@@ -66,8 +63,7 @@ class CatalogRepository @Inject constructor(
                                 sort = sort,
                                 tagSlugs = normalizedTags,
                                 page = page,
-                                nsfwOnly = true,
-                                excludeAi = hideAiGames
+                                nsfwOnly = true
                             )
                             fetchAndParseRss(url)
                         }.getOrDefault(emptyList())
@@ -115,8 +111,7 @@ class CatalogRepository @Inject constructor(
     suspend fun searchAndroidGames(
         query: String,
         page: Int = 1,
-        allowNsfw: Boolean = false,
-        hideAiGames: Boolean = false
+        allowNsfw: Boolean = false
     ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext Result.success(emptyList())
@@ -124,16 +119,14 @@ class CatalogRepository @Inject constructor(
             val isAuthed = tokenStore.currentTokens.value.isAuthenticated
 
             // itch.io's HTML search supports server-side Android filtering via facets=p.android
-            // (and &nsfw=1 for NSFW-tagged Android games, &exclude=ai to filter AI-generated games).
-            // Page > 1 repeats page 1 on HTML search.
+            // (and &nsfw=1 for NSFW-tagged Android games). Page > 1 repeats page 1 on HTML search.
             if (page == 1) {
                 coroutineScope {
                     val sfwHtmlDeferred = async {
                         fetchHtmlAndroidSearch(
                             query = trimmed,
                             allowNsfw = allowNsfw,
-                            nsfwOnly = false,
-                            excludeAi = hideAiGames
+                            nsfwOnly = false
                         )
                     }
                     val nsfwHtmlDeferred = if (allowNsfw) {
@@ -142,17 +135,14 @@ class CatalogRepository @Inject constructor(
                                 fetchHtmlAndroidSearch(
                                     query = trimmed,
                                     allowNsfw = true,
-                                    nsfwOnly = true,
-                                    excludeAi = hideAiGames
+                                    nsfwOnly = true
                                 )
                             }.getOrDefault(emptyList())
                         }
                     } else {
                         null
                     }
-                    // When hideAiGames is enabled, rely on HTML search with &exclude=ai since the
-                    // authenticated search API doesn't expose an AI exclusion flag.
-                    val apiDeferred = if (isAuthed && !hideAiGames) {
+                    val apiDeferred = if (isAuthed) {
                         async {
                             runCatching {
                                 fetchApiAndroidSearch(query = trimmed, page = 1)
@@ -169,7 +159,7 @@ class CatalogRepository @Inject constructor(
                     }
                     SearchRelevanceRanker.rank(query = trimmed, candidatePools = pools)
                 }
-            } else if (isAuthed && !hideAiGames) {
+            } else if (isAuthed) {
                 val apiResults = runCatching {
                     fetchApiAndroidSearch(query = trimmed, page = page)
                 }.getOrDefault(emptyList())
@@ -183,13 +173,11 @@ class CatalogRepository @Inject constructor(
     private fun fetchHtmlAndroidSearch(
         query: String,
         allowNsfw: Boolean,
-        nsfwOnly: Boolean,
-        excludeAi: Boolean
+        nsfwOnly: Boolean
     ): List<GameSummary> {
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val nsfwParam = if (nsfwOnly) "&nsfw=1" else ""
-        val aiParam = if (excludeAi) "&exclude=ai" else ""
-        val searchUrl = "https://itch.io/search?q=$encodedQuery&type=games&facets=p.android$nsfwParam$aiParam"
+        val searchUrl = "https://itch.io/search?q=$encodedQuery&type=games&facets=p.android$nsfwParam"
         val request = Request.Builder()
             .url(searchUrl)
             .header("Accept", "text/html,application/xhtml+xml")
