@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.NoAdultContent
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
@@ -59,7 +60,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,6 +92,7 @@ fun AuthScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val apiKeyState = rememberTextFieldState()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showNsfwAgeDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -442,7 +446,13 @@ fun AuthScreen(
                         title = "Adult content (NSFW)",
                         subtitle = "Show 18+ games in Discover and search",
                         checked = prefs.allowNsfwContent,
-                        onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetAllowNsfwContent(it)) }
+                        onCheckedChange = { enabled ->
+                            if (enabled) {
+                                showNsfwAgeDialog = true
+                            } else {
+                                viewModel.onEvent(AuthUiEvent.SetAllowNsfwContent(false))
+                            }
+                        }
                     )
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
@@ -574,6 +584,40 @@ fun AuthScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (showNsfwAgeDialog) {
+        AlertDialog(
+            onDismissRequest = { showNsfwAgeDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.NoAdultContent,
+                    contentDescription = null
+                )
+            },
+            title = { Text("Confirm you are 18+") },
+            text = {
+                Text(
+                    "Adult content on itch.io may include mature or sexually explicit themes. " +
+                        "Please confirm you are at least 18 years old to enable this setting."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showNsfwAgeDialog = false
+                        viewModel.onEvent(AuthUiEvent.SetAllowNsfwContent(true))
+                    }
+                ) {
+                    Text("I'm 18 or older")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNsfwAgeDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
