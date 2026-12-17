@@ -455,7 +455,7 @@ fun AuthScreen(
                     SettingsSwitchRow(
                         icon = Icons.Default.Palette,
                         title = "Library card colors",
-                        subtitle = "Also use game page themes in Library",
+                        subtitle = "Also use game page colors in Library",
                         checked = prefs.enableLibraryCardRecoloring,
                         onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetLibraryCardRecoloring(it)) }
                     )
