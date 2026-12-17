@@ -18,16 +18,22 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,9 +44,19 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CollectionsBookmark
@@ -49,8 +65,10 @@ import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,17 +77,24 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -80,6 +105,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -90,19 +117,27 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -118,10 +153,15 @@ import de.nextinternet.kitsch.core.designsystem.SmoothCollapsingTopAppBar
 import de.nextinternet.kitsch.core.designsystem.withGamePageTheme
 import de.nextinternet.kitsch.data.repository.AvailableGameUpdate
 import de.nextinternet.kitsch.data.repository.CachedGameThemes
+import de.nextinternet.kitsch.domain.model.AndroidTag
 import de.nextinternet.kitsch.domain.model.GameSummary
 import de.nextinternet.kitsch.domain.model.InstalledGameItem
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalLayoutApi::class
+)
 @Composable
 fun LibraryScreen(
     onGameClick: (gameUrl: String, gameId: Long, title: String, coverUrl: String?) -> Unit,
@@ -136,6 +176,11 @@ fun LibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val orientation = LocalConfiguration.current.orientation
+    val searchFieldState = rememberTextFieldState(initialText = uiState.searchQuery)
+    val searchBarState = rememberSearchBarState()
     val tabs = LibraryTab.entries
     val pagerState = rememberPagerState(
         initialPage = tabs.indexOf(uiState.selectedTab).coerceAtLeast(0),
@@ -144,6 +189,21 @@ fun LibraryScreen(
     val installedListState = rememberLazyListState()
     val ownedListState = rememberLazyListState()
     val collectionsListState = rememberLazyListState()
+
+    LaunchedEffect(orientation) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(searchFieldState) {
+        snapshotFlow { searchFieldState.text.toString() }
+            .distinctUntilChanged()
+            .collectLatest { text ->
+                if (text != uiState.searchQuery) {
+                    viewModel.onEvent(LibraryUiEvent.SearchQueryChanged(text))
+                }
+            }
+    }
 
     LaunchedEffect(pagerState.settledPage) {
         val settledTab = tabs[pagerState.settledPage]
@@ -362,6 +422,99 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
+            if (!uiState.isSelectionMode) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    SearchBarDefaults.InputField(
+                        textFieldState = searchFieldState,
+                        searchBarState = searchBarState,
+                        onSearch = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            viewModel.onEvent(LibraryUiEvent.SearchQueryChanged(it))
+                        },
+                        placeholder = { Text("Search library...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (searchFieldState.text.isNotEmpty()) {
+                                    IconButton(onClick = { searchFieldState.clearText() }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                        viewModel.onEvent(LibraryUiEvent.OpenFilterSheet)
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Tune,
+                                        contentDescription = "Sort and filter",
+                                        tint = if (uiState.hasActiveFilterOrSort) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (uiState.hasActiveFilterOrSort) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (uiState.selectedSort != LibrarySort.RECENT || uiState.sortAscending) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (uiState.sortAscending) {
+                                            Icons.Default.ArrowUpward
+                                        } else {
+                                            Icons.Default.ArrowDownward
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("${uiState.selectedSort.label} · ${uiState.sortDirectionLabel}") }
+                            )
+                        }
+                        uiState.selectedTags.forEach { tag ->
+                            FilterChip(
+                                selected = true,
+                                onClick = { viewModel.onEvent(LibraryUiEvent.ToggleTag(tag)) },
+                                label = { Text(formatTagLabel(tag)) },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove ${formatTagLabel(tag)}",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
             if (uiState.selectedCollection == null) {
                 Row(
                     modifier = Modifier
@@ -379,6 +532,8 @@ fun LibraryScreen(
                             checked = uiState.selectedTab == tab,
                             onCheckedChange = { checked ->
                                 if (checked) {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
                                     viewModel.onEvent(LibraryUiEvent.SelectTab(tab))
                                     coroutineScope.launch {
                                         pagerState.animateScrollToPage(index)
@@ -412,11 +567,16 @@ fun LibraryScreen(
                         .fillMaxSize()
                         .nestedScroll(scrollBehavior.nestedScrollConnection)
                 ) {
+                    val isFiltering = uiState.searchQuery.isNotBlank() || uiState.selectedTags.isNotEmpty()
                     if (uiState.selectedCollection != null) {
                         GameListContent(
-                            games = uiState.collectionGames,
+                            games = uiState.displayedCollectionGames,
                             isLoading = uiState.isLoading,
-                            emptyMessage = "No games in this collection yet.",
+                            emptyMessage = if (isFiltering && uiState.collectionGames.isNotEmpty()) {
+                                "No matching games in this collection."
+                            } else {
+                                "No games in this collection yet."
+                            },
                             expandedView = uiState.expandedLibraryView,
                             enableCardRecoloring = uiState.enableLibraryCardRecoloring,
                             cachedGameThemes = uiState.cachedGameThemes,
@@ -445,7 +605,12 @@ fun LibraryScreen(
                                     when (tabs[pageIndex]) {
                                         LibraryTab.INSTALLED -> {
                                             InstalledGamesList(
-                                                games = uiState.installedGames,
+                                                games = uiState.displayedInstalledGames,
+                                                emptyMessage = if (isFiltering && uiState.installedGames.isNotEmpty()) {
+                                                    "No matching installed games."
+                                                } else {
+                                                    "No installed games yet."
+                                                },
                                                 availableUpdates = uiState.availableUpdates,
                                                 activeUpdateTasks = uiState.activeUpdateTasks,
                                                 checkingUpdateGameIds = uiState.checkingUpdateGameIds,
@@ -483,9 +648,13 @@ fun LibraryScreen(
                                                 SignInPrompt(onNavigateToAuth = onNavigateToAuth)
                                             } else {
                                                 GameListContent(
-                                                    games = uiState.ownedGames.map { it.game },
+                                                    games = uiState.displayedOwnedGames.map { it.game },
                                                     isLoading = uiState.isLoading,
-                                                    emptyMessage = "No owned games.",
+                                                    emptyMessage = if (isFiltering && uiState.ownedGames.isNotEmpty()) {
+                                                        "No matching owned games."
+                                                    } else {
+                                                        "No owned games."
+                                                    },
                                                     expandedView = uiState.expandedLibraryView,
                                                     enableCardRecoloring = uiState.enableLibraryCardRecoloring,
                                                     cachedGameThemes = uiState.cachedGameThemes,
@@ -594,6 +763,21 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (uiState.showFilterSheet) {
+        LibraryFilterBottomSheet(
+            selectedSort = uiState.selectedSort,
+            sortAscending = uiState.sortAscending,
+            sortDirectionLabel = uiState.sortDirectionLabel,
+            availableTags = uiState.availableLibraryTags,
+            selectedTags = uiState.selectedTags,
+            onSelectSort = { viewModel.onEvent(LibraryUiEvent.SelectSort(it)) },
+            onToggleSortDirection = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) },
+            onToggleTag = { viewModel.onEvent(LibraryUiEvent.ToggleTag(it)) },
+            onClearTags = { viewModel.onEvent(LibraryUiEvent.ClearTags) },
+            onDismiss = { viewModel.onEvent(LibraryUiEvent.DismissFilterSheet) }
+        )
     }
 
     val pendingExternal = uiState.pendingExternalUpdate
@@ -748,6 +932,7 @@ private fun GameListContent(
 @Composable
 private fun InstalledGamesList(
     games: List<InstalledGameItem>,
+    emptyMessage: String = "No installed games yet.",
     availableUpdates: Map<Long, AvailableGameUpdate>,
     activeUpdateTasks: Map<Long, DownloadTaskEntity>,
     checkingUpdateGameIds: Set<Long>,
@@ -767,7 +952,7 @@ private fun InstalledGamesList(
     if (games.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Text(
-                text = "No installed games yet.",
+                text = emptyMessage,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1103,6 +1288,253 @@ private fun InstalledGamesList(
             }
         }
     }
+}
+
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalLayoutApi::class
+)
+@Composable
+private fun LibraryFilterBottomSheet(
+    selectedSort: LibrarySort,
+    sortAscending: Boolean,
+    sortDirectionLabel: String,
+    availableTags: List<String>,
+    selectedTags: List<String>,
+    onSelectSort: (LibrarySort) -> Unit,
+    onToggleSortDirection: () -> Unit,
+    onToggleTag: (String) -> Unit,
+    onClearTags: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tagFilterState = rememberTextFieldState()
+    val rawTagInput = tagFilterState.text.toString().trim()
+    val customSlug = rawTagInput
+        .lowercase()
+        .removePrefix("#")
+        .replace(Regex("[^a-z0-9]+"), "-")
+        .trim('-')
+    val sortedAvailableTags = remember(availableTags) {
+        availableTags.sortedBy { formatTagLabel(it).lowercase() }
+    }
+    val filteredTags = if (rawTagInput.isBlank()) {
+        sortedAvailableTags
+    } else {
+        sortedAvailableTags.filter { slug ->
+            formatTagLabel(slug).contains(rawTagInput, ignoreCase = true) ||
+                slug.contains(customSlug, ignoreCase = true)
+        }
+    }
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier.size(width = 32.dp, height = 4.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                ) {}
+            }
+        }
+    ) {
+        val density = LocalDensity.current
+        val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+        LaunchedEffect(isImeVisible) {
+            if (isImeVisible) {
+                sheetState.expand()
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.88f)
+                .imePadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Sort by",
+                    style = MaterialTheme.typography.titleLargeEmphasized
+                )
+                TextButton(onClick = onToggleSortDirection) {
+                    Icon(
+                        imageVector = if (sortAscending) {
+                            Icons.Default.ArrowUpward
+                        } else {
+                            Icons.Default.ArrowDownward
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(sortDirectionLabel)
+                }
+            }
+
+            val sortOptions = LibrarySort.entries
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+            ) {
+                sortOptions.forEachIndexed { index, sort ->
+                    val shapes = when (index) {
+                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        sortOptions.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                    }
+                    ToggleButton(
+                        checked = selectedSort == sort,
+                        onCheckedChange = { onSelectSort(sort) },
+                        shapes = shapes,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(sort.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 2.dp)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Tags",
+                    style = MaterialTheme.typography.titleLargeEmphasized
+                )
+                if (selectedTags.isNotEmpty()) {
+                    TextButton(onClick = onClearTags) {
+                        Text("Clear")
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                state = tagFilterState,
+                placeholder = { Text("Filter tags...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (rawTagInput.isNotEmpty()) {
+                        IconButton(onClick = { tagFilterState.clearText() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear")
+                        }
+                    }
+                },
+                lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                onKeyboardAction = {
+                    if (customSlug.isNotBlank()) {
+                        onToggleTag(customSlug)
+                        tagFilterState.clearText()
+                    }
+                },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                if (selectedTags.isEmpty() && filteredTags.isEmpty() && customSlug.isBlank()) {
+                    Text(
+                        text = "Tags appear here once your games' store pages have been loaded.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        selectedTags.forEach { activeTag ->
+                            FilterChip(
+                                selected = true,
+                                onClick = { onToggleTag(activeTag) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                label = { Text(formatTagLabel(activeTag)) }
+                            )
+                        }
+
+                        if (customSlug.isNotBlank() &&
+                            customSlug !in selectedTags &&
+                            filteredTags.none { it == customSlug }
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    onToggleTag(customSlug)
+                                    tagFilterState.clearText()
+                                },
+                                label = { Text("Filter #$customSlug") }
+                            )
+                        }
+
+                        filteredTags
+                            .filter { it !in selectedTags }
+                            .forEach { slug ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onToggleTag(slug) },
+                                    label = { Text(formatTagLabel(slug)) }
+                                )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val popularTagLabels: Map<String, String> by lazy {
+    buildMap {
+        AndroidTag.PopularTags.forEach { put(it.slug, it.label) }
+        put("nsfw", "NSFW")
+    }
+}
+
+private fun formatTagLabel(slug: String): String {
+    popularTagLabels[slug]?.let { return it }
+    return slug.split("-")
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { part ->
+            part.replaceFirstChar { ch -> ch.uppercaseChar() }
+        }
+        .ifBlank { "#$slug" }
 }
 
 private fun formatLibraryMb(bytes: Long): String {

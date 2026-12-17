@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -56,6 +58,24 @@ data class CachedGameThemes(
     }
 }
 
+data class CachedGameTags(
+    val byGameId: Map<Long, List<String>> = emptyMap(),
+    val byNormalizedUrl: Map<String, List<String>> = emptyMap()
+) {
+    fun resolve(gameId: Long, gameUrl: String): List<String> {
+        if (gameId > 0L) {
+            byGameId[gameId]?.let { return it }
+        }
+        val normalized = normalizeGameUrl(gameUrl)
+        return if (normalized.isNotBlank()) byNormalizedUrl[normalized].orEmpty() else emptyList()
+    }
+}
+
+data class CachedGameMetadata(
+    val themes: CachedGameThemes = CachedGameThemes(),
+    val tags: CachedGameTags = CachedGameTags()
+)
+
 @Singleton
 class LibraryRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -73,23 +93,42 @@ class LibraryRepository @Inject constructor(
     @Volatile
     private var ownedKeysLoaded: Boolean = false
     private val isBackfillingThemes = AtomicBoolean(false)
+    private val stringListSerializer = ListSerializer(String.serializer())
 
-    fun observeCachedGameThemes(): Flow<CachedGameThemes> {
-        return gameDetailDao.observeCachedThemes().map { rows ->
-            val byId = HashMap<Long, GamePageTheme>(rows.size)
-            val byUrl = HashMap<String, GamePageTheme>(rows.size)
+    fun observeCachedGameMetadata(): Flow<CachedGameMetadata> {
+        return gameDetailDao.observeCachedMetadata().map { rows ->
+            val themesById = HashMap<Long, GamePageTheme>(rows.size)
+            val themesByUrl = HashMap<String, GamePageTheme>(rows.size)
+            val tagsById = HashMap<Long, List<String>>(rows.size)
+            val tagsByUrl = HashMap<String, List<String>>(rows.size)
             for (row in rows) {
-                val parsed = decodePageTheme(row.pageThemeJson) ?: continue
-                if (row.gameId > 0L) {
-                    byId[row.gameId] = parsed
-                }
                 val normalized = normalizeGameUrl(row.url)
-                if (normalized.isNotBlank()) {
-                    byUrl[normalized] = parsed
+                val parsedTheme = decodePageTheme(row.pageThemeJson)
+                if (parsedTheme != null) {
+                    if (row.gameId > 0L) themesById[row.gameId] = parsedTheme
+                    if (normalized.isNotBlank()) themesByUrl[normalized] = parsedTheme
+                }
+                val parsedTags = decodeTagList(row.tagsJson)
+                if (parsedTags.isNotEmpty()) {
+                    if (row.gameId > 0L) tagsById[row.gameId] = parsedTags
+                    if (normalized.isNotBlank()) tagsByUrl[normalized] = parsedTags
                 }
             }
-            CachedGameThemes(byGameId = byId, byNormalizedUrl = byUrl)
+            CachedGameMetadata(
+                themes = CachedGameThemes(byGameId = themesById, byNormalizedUrl = themesByUrl),
+                tags = CachedGameTags(byGameId = tagsById, byNormalizedUrl = tagsByUrl)
+            )
         }.flowOn(Dispatchers.IO)
+    }
+
+    private fun decodeTagList(raw: String): List<String> {
+        if (raw.isBlank() || raw == "[]") return emptyList()
+        return runCatching {
+            json.decodeFromString(stringListSerializer, raw)
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+        }.getOrDefault(emptyList())
     }
 
     suspend fun backfillMissingInstalledThemes() = withContext(Dispatchers.IO) {

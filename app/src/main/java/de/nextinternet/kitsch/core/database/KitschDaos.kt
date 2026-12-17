@@ -6,10 +6,11 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
-data class CachedGameThemeRow(
+data class CachedGameMetadataRow(
     val gameId: Long,
     val url: String,
-    val pageThemeJson: String
+    val pageThemeJson: String?,
+    val tagsJson: String
 )
 
 @Dao
@@ -17,8 +18,8 @@ interface GameDetailDao {
     @Query("SELECT * FROM game_details WHERE url = :url LIMIT 1")
     suspend fun getByUrl(url: String): GameDetailEntity?
 
-    @Query("SELECT gameId, url, pageThemeJson FROM game_details WHERE pageThemeJson IS NOT NULL AND pageThemeJson != ''")
-    fun observeCachedThemes(): Flow<List<CachedGameThemeRow>>
+    @Query("SELECT gameId, url, pageThemeJson, tagsJson FROM game_details")
+    fun observeCachedMetadata(): Flow<List<CachedGameMetadataRow>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: GameDetailEntity)

@@ -8,6 +8,7 @@ import de.nextinternet.kitsch.core.installer.InstallEventBus
 import de.nextinternet.kitsch.core.installer.InstallOutcome
 import de.nextinternet.kitsch.data.auth.EncryptedAuthTokenStore
 import de.nextinternet.kitsch.data.repository.AvailableGameUpdate
+import de.nextinternet.kitsch.data.repository.CachedGameTags
 import de.nextinternet.kitsch.data.repository.CachedGameThemes
 import de.nextinternet.kitsch.data.repository.DownloadRepository
 import de.nextinternet.kitsch.data.repository.LibraryRepository
@@ -33,6 +34,12 @@ enum class LibraryTab(val label: String) {
     INSTALLED("Installed")
 }
 
+enum class LibrarySort(val label: String) {
+    RECENT("Recent"),
+    NAME("Name"),
+    SIZE("Size")
+}
+
 data class PendingExternalLibraryUpdate(
     val game: InstalledGameItem,
     val update: AvailableGameUpdate
@@ -43,6 +50,11 @@ data class LibraryUiState(
     val isAuthenticated: Boolean = false,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
+    val searchQuery: String = "",
+    val selectedTags: List<String> = emptyList(),
+    val selectedSort: LibrarySort = LibrarySort.RECENT,
+    val sortAscending: Boolean = false,
+    val showFilterSheet: Boolean = false,
     val ownedGames: List<OwnedGameItem> = emptyList(),
     val collections: List<CollectionSummary> = emptyList(),
     val selectedCollection: CollectionSummary? = null,
@@ -52,6 +64,7 @@ data class LibraryUiState(
     val expandedLibraryView: Boolean = true,
     val enableLibraryCardRecoloring: Boolean = true,
     val cachedGameThemes: CachedGameThemes = CachedGameThemes(),
+    val cachedGameTags: CachedGameTags = CachedGameTags(),
     val checkingUpdateGameIds: Set<Long> = emptySet(),
     val availableUpdates: Map<Long, AvailableGameUpdate> = emptyMap(),
     val activeUpdateTasks: Map<Long, DownloadTaskEntity> = emptyMap(),
@@ -62,15 +75,152 @@ data class LibraryUiState(
     val isSelectionMode: Boolean
         get() = selectedPackageNames.isNotEmpty()
 
+    val hasActiveFilterOrSort: Boolean
+        get() = selectedTags.isNotEmpty() || selectedSort != LibrarySort.RECENT || sortAscending
+
+    val sortDirectionLabel: String
+        get() = when (selectedSort) {
+            LibrarySort.RECENT -> if (sortAscending) "Oldest" else "Newest"
+            LibrarySort.NAME -> if (sortAscending) "A–Z" else "Z–A"
+            LibrarySort.SIZE -> if (sortAscending) "Smallest" else "Largest"
+        }
+
     val selectedStorageBytes: Long
         get() = installedGames
             .asSequence()
             .filter { it.packageName in selectedPackageNames }
             .sumOf { it.installedSizeBytes }
+
+    val availableLibraryTags: List<String>
+        get() {
+            val tags = LinkedHashSet<String>()
+            for (game in installedGames) {
+                tags.addAll(cachedGameTags.resolve(game.gameId, game.gameUrl))
+            }
+            for (owned in ownedGames) {
+                tags.addAll(cachedGameTags.resolve(owned.game.id, owned.game.url))
+            }
+            for (game in collectionGames) {
+                tags.addAll(cachedGameTags.resolve(game.id, game.url))
+            }
+            return tags.sorted()
+        }
+
+    val displayedInstalledGames: List<InstalledGameItem>
+        get() {
+            val query = searchQuery.trim()
+            val filtered = installedGames.filter { game ->
+                val gameTags = cachedGameTags.resolve(game.gameId, game.gameUrl)
+                val matchesQuery = query.isBlank() ||
+                    game.title.contains(query, ignoreCase = true) ||
+                    game.packageName.contains(query, ignoreCase = true) ||
+                    gameTags.any { it.contains(query, ignoreCase = true) }
+                val matchesTags = selectedTags.isEmpty() ||
+                    selectedTags.all { tag -> tag in gameTags }
+                matchesQuery && matchesTags
+            }
+            return when (selectedSort) {
+                LibrarySort.RECENT -> if (sortAscending) filtered.reversed() else filtered
+                LibrarySort.NAME -> if (sortAscending) {
+                    filtered.sortedBy { it.title.lowercase() }
+                } else {
+                    filtered.sortedByDescending { it.title.lowercase() }
+                }
+                LibrarySort.SIZE -> if (sortAscending) {
+                    filtered.sortedWith(
+                        compareBy<InstalledGameItem> { it.installedSizeBytes }
+                            .thenBy { it.title.lowercase() }
+                    )
+                } else {
+                    filtered.sortedWith(
+                        compareByDescending<InstalledGameItem> { it.installedSizeBytes }
+                            .thenBy { it.title.lowercase() }
+                    )
+                }
+            }
+        }
+
+    val displayedOwnedGames: List<OwnedGameItem>
+        get() {
+            val query = searchQuery.trim()
+            val installedSizes = installedGames.associate { it.gameId to it.installedSizeBytes }
+            val filtered = ownedGames.filter { item ->
+                val game = item.game
+                val gameTags = cachedGameTags.resolve(game.id, game.url)
+                val matchesQuery = query.isBlank() ||
+                    game.title.contains(query, ignoreCase = true) ||
+                    game.author.contains(query, ignoreCase = true) ||
+                    gameTags.any { it.contains(query, ignoreCase = true) }
+                val matchesTags = selectedTags.isEmpty() ||
+                    selectedTags.all { tag -> tag in gameTags }
+                matchesQuery && matchesTags
+            }
+            return when (selectedSort) {
+                LibrarySort.RECENT -> if (sortAscending) filtered.reversed() else filtered
+                LibrarySort.NAME -> if (sortAscending) {
+                    filtered.sortedBy { it.game.title.lowercase() }
+                } else {
+                    filtered.sortedByDescending { it.game.title.lowercase() }
+                }
+                LibrarySort.SIZE -> if (sortAscending) {
+                    filtered.sortedWith(
+                        compareBy<OwnedGameItem> { installedSizes[it.game.id] ?: 0L }
+                            .thenBy { it.game.title.lowercase() }
+                    )
+                } else {
+                    filtered.sortedWith(
+                        compareByDescending<OwnedGameItem> { installedSizes[it.game.id] ?: 0L }
+                            .thenBy { it.game.title.lowercase() }
+                    )
+                }
+            }
+        }
+
+    val displayedCollectionGames: List<GameSummary>
+        get() {
+            val query = searchQuery.trim()
+            val installedSizes = installedGames.associate { it.gameId to it.installedSizeBytes }
+            val filtered = collectionGames.filter { game ->
+                val gameTags = cachedGameTags.resolve(game.id, game.url)
+                val matchesQuery = query.isBlank() ||
+                    game.title.contains(query, ignoreCase = true) ||
+                    game.author.contains(query, ignoreCase = true) ||
+                    gameTags.any { it.contains(query, ignoreCase = true) }
+                val matchesTags = selectedTags.isEmpty() ||
+                    selectedTags.all { tag -> tag in gameTags }
+                matchesQuery && matchesTags
+            }
+            return when (selectedSort) {
+                LibrarySort.RECENT -> if (sortAscending) filtered.reversed() else filtered
+                LibrarySort.NAME -> if (sortAscending) {
+                    filtered.sortedBy { it.title.lowercase() }
+                } else {
+                    filtered.sortedByDescending { it.title.lowercase() }
+                }
+                LibrarySort.SIZE -> if (sortAscending) {
+                    filtered.sortedWith(
+                        compareBy<GameSummary> { installedSizes[it.id] ?: 0L }
+                            .thenBy { it.title.lowercase() }
+                    )
+                } else {
+                    filtered.sortedWith(
+                        compareByDescending<GameSummary> { installedSizes[it.id] ?: 0L }
+                            .thenBy { it.title.lowercase() }
+                    )
+                }
+            }
+        }
 }
 
 sealed interface LibraryUiEvent {
     data class SelectTab(val tab: LibraryTab) : LibraryUiEvent
+    data class SearchQueryChanged(val query: String) : LibraryUiEvent
+    data class SelectSort(val sort: LibrarySort) : LibraryUiEvent
+    data object ToggleSortDirection : LibraryUiEvent
+    data class ToggleTag(val tag: String) : LibraryUiEvent
+    data object ClearTags : LibraryUiEvent
+    data object OpenFilterSheet : LibraryUiEvent
+    data object DismissFilterSheet : LibraryUiEvent
     data object Refresh : LibraryUiEvent
     data object SyncInstalled : LibraryUiEvent
     data class ToggleSelectPackage(val packageName: String) : LibraryUiEvent
@@ -125,8 +275,13 @@ class LibraryViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            libraryRepository.observeCachedGameThemes().collect { cachedThemes ->
-                _uiState.update { it.copy(cachedGameThemes = cachedThemes) }
+            libraryRepository.observeCachedGameMetadata().collect { metadata ->
+                _uiState.update {
+                    it.copy(
+                        cachedGameThemes = metadata.themes,
+                        cachedGameTags = metadata.tags
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -216,6 +371,52 @@ class LibraryViewModel @Inject constructor(
                 } else if (_uiState.value.isAuthenticated) {
                     refreshRemoteLibrary(isPullRefresh = false)
                 }
+            }
+            is LibraryUiEvent.SearchQueryChanged -> {
+                _uiState.update { it.copy(searchQuery = event.query) }
+            }
+            is LibraryUiEvent.SelectSort -> {
+                _uiState.update { state ->
+                    if (state.selectedSort == event.sort) {
+                        state.copy(sortAscending = !state.sortAscending)
+                    } else {
+                        val defaultAscending = event.sort == LibrarySort.NAME
+                        state.copy(
+                            selectedSort = event.sort,
+                            sortAscending = defaultAscending
+                        )
+                    }
+                }
+            }
+            LibraryUiEvent.ToggleSortDirection -> {
+                _uiState.update { it.copy(sortAscending = !it.sortAscending) }
+            }
+            is LibraryUiEvent.ToggleTag -> {
+                val normalized = event.tag
+                    .trim()
+                    .lowercase()
+                    .removePrefix("#")
+                    .replace(Regex("[^a-z0-9]+"), "-")
+                    .trim('-')
+                if (normalized.isNotBlank()) {
+                    _uiState.update { state ->
+                        val next = if (normalized in state.selectedTags) {
+                            state.selectedTags - normalized
+                        } else {
+                            state.selectedTags + normalized
+                        }
+                        state.copy(selectedTags = next)
+                    }
+                }
+            }
+            LibraryUiEvent.ClearTags -> {
+                _uiState.update { it.copy(selectedTags = emptyList()) }
+            }
+            LibraryUiEvent.OpenFilterSheet -> {
+                _uiState.update { it.copy(showFilterSheet = true) }
+            }
+            LibraryUiEvent.DismissFilterSheet -> {
+                _uiState.update { it.copy(showFilterSheet = false) }
             }
             LibraryUiEvent.Refresh -> {
                 if (_uiState.value.selectedTab == LibraryTab.INSTALLED) {
