@@ -1,15 +1,19 @@
 package com.example.kitsch.feature.auth
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kitsch.core.database.GameDetailDao
 import com.example.kitsch.core.installer.ApkInstaller
 import com.example.kitsch.data.api.ItchUserDto
 import com.example.kitsch.data.auth.AuthRepository
+import com.example.kitsch.data.repository.LibraryBackupManager
 import com.example.kitsch.data.settings.AppThemeMode
 import com.example.kitsch.data.settings.UserPreferences
 import com.example.kitsch.data.settings.UserPreferencesStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,14 +52,18 @@ sealed interface AuthUiEvent {
     data class SetDownloadOnWifiOnly(val enabled: Boolean) : AuthUiEvent
     data class SetDeleteApkAfterInstall(val enabled: Boolean) : AuthUiEvent
     data object ClearCache : AuthUiEvent
+    data class ExportLibrary(val uri: Uri) : AuthUiEvent
+    data class ImportLibrary(val uri: Uri) : AuthUiEvent
 }
 
 @HiltViewModel
 class AuthViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val authRepository: AuthRepository,
     private val userPreferencesStore: UserPreferencesStore,
     private val gameDetailDao: GameDetailDao,
-    private val apkInstaller: ApkInstaller
+    private val apkInstaller: ApkInstaller,
+    private val libraryBackupManager: LibraryBackupManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -145,6 +153,51 @@ class AuthViewModel @Inject constructor(
                         gameDetailDao.deleteAll()
                     }
                     _uiState.update { it.copy(snackbarMessage = "Cache cleared") }
+                }
+            }
+            is AuthUiEvent.ExportLibrary -> exportLibrary(event.uri)
+            is AuthUiEvent.ImportLibrary -> importLibrary(event.uri)
+        }
+    }
+
+    private fun exportLibrary(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val (jsonText, count) = libraryBackupManager.exportToJson()
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: error("Unable to open destination file")
+                    output.use { stream ->
+                        stream.write(jsonText.toByteArray(Charsets.UTF_8))
+                    }
+                    count
+                }
+            }.onSuccess { count ->
+                val label = if (count == 1) "1 game" else "$count games"
+                _uiState.update { it.copy(snackbarMessage = "Exported $label") }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(snackbarMessage = error.message ?: "Failed to export library")
+                }
+            }
+        }
+    }
+
+    private fun importLibrary(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: error("Unable to read selected file")
+                    val rawJson = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    libraryBackupManager.importFromJson(rawJson)
+                }
+            }.onSuccess { count ->
+                val label = if (count == 1) "1 game" else "$count games"
+                _uiState.update { it.copy(snackbarMessage = "Imported $label") }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(snackbarMessage = error.message ?: "Invalid backup file")
                 }
             }
         }
