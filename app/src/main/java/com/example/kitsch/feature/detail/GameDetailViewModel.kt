@@ -8,6 +8,7 @@ import com.example.kitsch.core.installer.InstallEventBus
 import com.example.kitsch.core.installer.InstallOutcome
 import com.example.kitsch.data.auth.EncryptedAuthTokenStore
 import com.example.kitsch.data.repository.ActiveDownloadSnapshot
+import com.example.kitsch.data.repository.ApkDownloadWorker
 import com.example.kitsch.data.repository.DownloadRepository
 import com.example.kitsch.data.repository.GameDetailRepository
 import com.example.kitsch.data.repository.LibraryRepository
@@ -37,7 +38,10 @@ data class GameDetailUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val installState: InstallState = InstallState.Checking,
+    val isAuthenticated: Boolean = false,
     val collections: List<CollectionSummary> = emptyList(),
+    val isLoadingCollections: Boolean = false,
+    val collectionsError: String? = null,
     val showCollectionSheet: Boolean = false,
     val snackbarMessage: String? = null
 )
@@ -58,10 +62,18 @@ sealed interface GameDetailUiEvent {
     data object PrimaryAction : GameDetailUiEvent
     data object ResumeRefreshOwnership : GameDetailUiEvent
     data object ClearSnackbar : GameDetailUiEvent
+    data class CapturedExternalDownload(
+        val url: String,
+        val cookie: String?,
+        val userAgent: String?,
+        val filename: String,
+        val contentLength: Long
+    ) : GameDetailUiEvent
 }
 
 sealed interface GameDetailEffect {
     data class OpenCustomTab(val url: String) : GameDetailEffect
+    data class OpenDownloadCaptureWebView(val url: String) : GameDetailEffect
     data class LaunchPackage(val packageName: String) : GameDetailEffect
     data class RequestInstallApk(
         val apkFilePath: String,
@@ -98,6 +110,25 @@ class GameDetailViewModel @Inject constructor(
     private var awaitingPurchaseReturn: Boolean = false
 
     init {
+        viewModelScope.launch {
+            tokenStore.tokensFlow.collect { tokens ->
+                val wasAuthed = _uiState.value.isAuthenticated
+                val authed = tokens.isAuthenticated
+                if (!authed) {
+                    libraryRepository.clearOwnedKeysCache()
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        isAuthenticated = authed,
+                        collections = if (authed) state.collections else emptyList(),
+                        collectionsError = if (authed) state.collectionsError else null
+                    )
+                }
+                if (authed && !wasAuthed) {
+                    _uiState.value.detail?.let { resolveUploadsAndInstallState(it) }
+                }
+            }
+        }
         viewModelScope.launch {
             installEventBus.events.collect { outcome ->
                 val currentId = _uiState.value.detail?.gameId ?: lastLoadedGameId
@@ -146,6 +177,7 @@ class GameDetailViewModel @Inject constructor(
             GameDetailUiEvent.PrimaryAction -> handlePrimaryAction()
             GameDetailUiEvent.ResumeRefreshOwnership -> handleResume()
             GameDetailUiEvent.ClearSnackbar -> _uiState.update { it.copy(snackbarMessage = null) }
+            is GameDetailUiEvent.CapturedExternalDownload -> handleCapturedExternalDownload(event)
         }
     }
 
@@ -204,8 +236,19 @@ class GameDetailViewModel @Inject constructor(
         downloadObserveJob?.cancel()
         downloadObserveJob = viewModelScope.launch {
             downloadRepository.observeLatestForGame(gameId).collect { task ->
-                latestDownloadTask = task
-                recomputeInstallState()
+                if (task != null &&
+                    task.status == ApkDownloadWorker.STATUS_NEEDS_WEB_CAPTURE &&
+                    !task.errorMessage.isNullOrBlank()
+                ) {
+                    val webUrl = task.errorMessage
+                    downloadRepository.removeTask(task.workId)
+                    latestDownloadTask = null
+                    recomputeInstallState()
+                    _effects.tryEmit(GameDetailEffect.OpenDownloadCaptureWebView(webUrl))
+                } else {
+                    latestDownloadTask = task
+                    recomputeInstallState()
+                }
             }
         }
     }
@@ -214,6 +257,7 @@ class GameDetailViewModel @Inject constructor(
         viewModelScope.launch {
             val isAuthed = tokenStore.currentTokens.value.isAuthenticated
             if (isAuthed && detail.gameId > 0L) {
+                libraryRepository.ensureOwnedKeysLoaded()
                 val downloadKeyId = libraryRepository.getCachedDownloadKeyId(detail.gameId)
                 cachedUploads = libraryRepository
                     .fetchAndroidUploads(gameId = detail.gameId, downloadKeyId = downloadKeyId)
@@ -275,7 +319,7 @@ class GameDetailViewModel @Inject constructor(
                 _effects.tryEmit(GameDetailEffect.NavigateToAuth)
             }
             InstallState.NoAndroidApk -> {
-                _effects.tryEmit(GameDetailEffect.OpenCustomTab(detail.url))
+                _effects.tryEmit(GameDetailEffect.OpenDownloadCaptureWebView(detail.url))
             }
             is InstallState.DownloadAvailable -> {
                 viewModelScope.launch {
@@ -357,12 +401,63 @@ class GameDetailViewModel @Inject constructor(
     }
 
     private fun openCollectionSheet() {
-        _uiState.update { it.copy(showCollectionSheet = true) }
-        if (tokenStore.currentTokens.value.isAuthenticated) {
+        val authed = tokenStore.currentTokens.value.isAuthenticated
+        _uiState.update {
+            it.copy(
+                showCollectionSheet = true,
+                isAuthenticated = authed,
+                isLoadingCollections = authed,
+                collectionsError = null
+            )
+        }
+        if (authed) {
             viewModelScope.launch {
-                libraryRepository.fetchCollections().onSuccess { list ->
-                    _uiState.update { it.copy(collections = list) }
-                }
+                libraryRepository.fetchCollections()
+                    .onSuccess { list ->
+                        _uiState.update {
+                            it.copy(
+                                collections = list,
+                                isLoadingCollections = false,
+                                collectionsError = null
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                isLoadingCollections = false,
+                                collectionsError = err.message ?: "Could not load collections"
+                            )
+                        }
+                    }
+            }
+        }
+    }
+
+    private fun handleCapturedExternalDownload(event: GameDetailUiEvent.CapturedExternalDownload) {
+        val detail = _uiState.value.detail ?: return
+        val preferredUpload = cachedUploads.firstOrNull()
+        viewModelScope.launch {
+            runCatching {
+                downloadRepository.enqueueDirectDownload(
+                    gameId = detail.gameId.takeIf { it > 0L } ?: lastLoadedGameId.takeIf { it > 0L }
+                        ?: detail.url.hashCode().toLong().and(0x7FFFFFFFL).coerceAtLeast(1L),
+                    gameUrl = detail.url,
+                    title = detail.title,
+                    coverUrl = detail.coverUrl,
+                    directUrl = event.url,
+                    filename = event.filename,
+                    uploadId = preferredUpload?.id ?: 0L,
+                    buildId = preferredUpload?.buildId,
+                    channelName = preferredUpload?.channelName,
+                    expectedBytes = event.contentLength,
+                    cookie = event.cookie,
+                    userAgent = event.userAgent
+                )
+            }.onSuccess {
+                _uiState.update { it.copy(snackbarMessage = "Downloading ${event.filename}...") }
+            }.onFailure { error ->
+                _uiState.update { it.copy(snackbarMessage = error.message ?: "Unable to start download") }
             }
         }
     }

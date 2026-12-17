@@ -30,8 +30,25 @@ class UploadResolver @Inject constructor() {
         return uploads
             .asSequence()
             .filter { dto ->
-                dto.pAndroid || dto.filename.endsWith(".apk", ignoreCase = true)
+                val isApkFile = dto.filename.endsWith(".apk", ignoreCase = true) ||
+                    dto.displayName?.endsWith(".apk", ignoreCase = true) == true
+                if (!isApkFile && dto.type?.lowercase() in NON_INSTALLABLE_TYPES) {
+                    return@filter false
+                }
+                val hasAndroidTrait = dto.traits.any { it.equals("p_android", ignoreCase = true) }
+                val hasAndroidChannel = dto.channelName?.contains("android", ignoreCase = true) == true
+                dto.pAndroid || hasAndroidTrait || isApkFile || hasAndroidChannel
             }
+            .sortedWith(
+                compareBy<ItchUploadDto> { it.storage.equals("external", ignoreCase = true) }
+                    .thenByDescending {
+                        it.filename.endsWith(".apk", ignoreCase = true) ||
+                            it.displayName?.endsWith(".apk", ignoreCase = true) == true
+                    }
+                    .thenBy { it.demo }
+                    .thenByDescending { it.buildId ?: it.build?.id ?: 0L }
+                    .thenByDescending { it.size }
+            )
             .map { dto ->
                 GameUpload(
                     id = dto.id,
@@ -39,18 +56,13 @@ class UploadResolver @Inject constructor() {
                     filename = dto.filename,
                     displayName = dto.displayName?.takeIf { it.isNotBlank() } ?: dto.filename,
                     sizeBytes = dto.size,
-                    isAndroid = dto.pAndroid || dto.filename.endsWith(".apk", ignoreCase = true),
+                    isAndroid = true,
                     channelName = dto.channelName,
                     buildId = dto.buildId ?: dto.build?.id,
                     userVersion = dto.build?.userVersion,
                     updatedAt = dto.updatedAt ?: dto.build?.updatedAt
                 )
             }
-            .sortedWith(
-                compareByDescending<GameUpload> { it.filename.endsWith(".apk", ignoreCase = true) }
-                    .thenByDescending { it.buildId ?: 0L }
-                    .thenByDescending { it.sizeBytes }
-            )
             .toList()
     }
 
@@ -149,5 +161,16 @@ class UploadResolver @Inject constructor() {
 
     companion object {
         private val ACTIVE_DOWNLOAD_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING")
+        private val NON_INSTALLABLE_TYPES = setOf(
+            "html",
+            "soundtrack",
+            "book",
+            "video",
+            "documentation",
+            "assets",
+            "graphical_assets",
+            "audio_assets",
+            "mods"
+        )
     }
 }

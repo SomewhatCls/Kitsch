@@ -47,10 +47,14 @@ interface InstalledGameDao {
 
 @Dao
 interface DownloadTaskDao {
-    @Query("SELECT * FROM download_tasks ORDER BY updatedAtMillis DESC")
+    @Query(
+        "SELECT * FROM download_tasks " +
+            "ORDER BY CASE WHEN status IN ('QUEUED', 'RESOLVING', 'DOWNLOADING', 'INSTALLING') THEN 0 ELSE 1 END ASC, " +
+            "rowid DESC"
+    )
     fun observeAll(): Flow<List<DownloadTaskEntity>>
 
-    @Query("SELECT * FROM download_tasks WHERE gameId = :gameId ORDER BY updatedAtMillis DESC LIMIT 1")
+    @Query("SELECT * FROM download_tasks WHERE gameId = :gameId ORDER BY rowid DESC LIMIT 1")
     fun observeLatestByGameId(gameId: Long): Flow<DownloadTaskEntity?>
 
     @Query("SELECT * FROM download_tasks WHERE workId = :workId LIMIT 1")

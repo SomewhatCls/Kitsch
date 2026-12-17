@@ -93,6 +93,74 @@ class DownloadRepository @Inject constructor(
         workId
     }
 
+    suspend fun enqueueDirectDownload(
+        gameId: Long,
+        gameUrl: String,
+        title: String,
+        coverUrl: String?,
+        directUrl: String,
+        filename: String,
+        uploadId: Long = 0L,
+        buildId: Long? = null,
+        channelName: String? = null,
+        expectedBytes: Long = 0L,
+        cookie: String? = null,
+        userAgent: String? = null
+    ): String = withContext(Dispatchers.IO) {
+        val wifiOnly = userPreferencesStore.currentPreferences().downloadOnWifiOnly
+        val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+        val request = OneTimeWorkRequestBuilder<ApkDownloadWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(networkType)
+                    .build()
+            )
+            .setInputData(
+                workDataOf(
+                    ApkDownloadWorker.KEY_GAME_ID to gameId,
+                    ApkDownloadWorker.KEY_GAME_URL to gameUrl,
+                    ApkDownloadWorker.KEY_UPLOAD_ID to uploadId,
+                    ApkDownloadWorker.KEY_TITLE to title,
+                    ApkDownloadWorker.KEY_COVER_URL to coverUrl,
+                    ApkDownloadWorker.KEY_FILENAME to filename,
+                    ApkDownloadWorker.KEY_BUILD_ID to (buildId ?: -1L),
+                    ApkDownloadWorker.KEY_CHANNEL_NAME to channelName,
+                    ApkDownloadWorker.KEY_DIRECT_URL to directUrl,
+                    ApkDownloadWorker.KEY_DIRECT_COOKIE to cookie,
+                    ApkDownloadWorker.KEY_DIRECT_USER_AGENT to userAgent
+                )
+            )
+            .build()
+
+        val workId = request.id.toString()
+        downloadTaskDao.upsert(
+            DownloadTaskEntity(
+                workId = workId,
+                gameId = gameId,
+                gameUrl = gameUrl,
+                title = title,
+                coverUrl = coverUrl,
+                uploadId = uploadId,
+                filename = filename,
+                buildId = buildId,
+                channelName = channelName,
+                status = "QUEUED",
+                bytesDownloaded = 0L,
+                totalBytes = expectedBytes.coerceAtLeast(0L),
+                apkFilePath = null,
+                errorMessage = null,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+
+        workManager.enqueueUniqueWork(
+            "download_game_$gameId",
+            ExistingWorkPolicy.REPLACE,
+            request
+        )
+        workId
+    }
+
     suspend fun cancelDownload(workId: String) = withContext(Dispatchers.IO) {
         runCatching { workManager.cancelWorkById(UUID.fromString(workId)) }
         downloadTaskDao.updateResult(

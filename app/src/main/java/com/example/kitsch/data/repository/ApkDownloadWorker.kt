@@ -61,8 +61,11 @@ class ApkDownloadWorker @AssistedInject constructor(
         val filename = inputData.getString(KEY_FILENAME) ?: "game_$uploadId.apk"
         val buildId = inputData.getLong(KEY_BUILD_ID, -1L).takeIf { it > 0L }
         val channelName = inputData.getString(KEY_CHANNEL_NAME)
+        val directUrl = inputData.getString(KEY_DIRECT_URL)?.takeIf { it.isNotBlank() }
+        val directCookie = inputData.getString(KEY_DIRECT_COOKIE)?.takeIf { it.isNotBlank() }
+        val directUserAgent = inputData.getString(KEY_DIRECT_USER_AGENT)?.takeIf { it.isNotBlank() }
 
-        if (gameId <= 0L || uploadId <= 0L) {
+        if (gameId <= 0L || (uploadId <= 0L && directUrl == null)) {
             return@withContext Result.failure()
         }
 
@@ -83,65 +86,57 @@ class ApkDownloadWorker @AssistedInject constructor(
                 updatedAtMillis = System.currentTimeMillis()
             )
 
-            // 1. Obtain download session UUID
-            val session = apiService.createDownloadSession(gameId = gameId)
-            if (session.uuid.isBlank()) {
-                error(session.errors?.joinToString(", ") ?: "Failed to create itch.io download session")
-            }
-
-            // 2. Prepare internal storage directory: context.filesDir/apks/
+            // 1. Prepare internal storage directory: context.filesDir/apks/
             val apksDir = File(appContext.filesDir, "apks").apply { mkdirs() }
-            val safeName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val targetFile = File(apksDir, "g${gameId}_u${uploadId}_$safeName")
+            val safeName = buildSafeApkFilename(filename, gameId, uploadId)
+            val targetFile = File(apksDir, safeName)
 
-            // 3. Request /uploads/{uploadId}/download directly via streaming OkHttp.
-            // itch.io usually responds with a 302 redirect straight to the signed APK binary
-            // on Cloudflare R2/S3 (hundreds of MB), or occasionally JSON {"url": "..."}.
-            // Streaming directly avoids buffering the entire APK into RAM as a JSON String.
+            // 2. Streaming OkHttp client (avoids buffering large APKs into RAM)
             val downloadClient = okHttpClient.newBuilder()
                 .readTimeout(60, TimeUnit.SECONDS)
                 .build()
 
-            val uploadUrl = "https://api.itch.io/uploads/$uploadId/download".toHttpUrl()
-                .newBuilder()
-                .addQueryParameter("download_session_uuid", session.uuid)
-                .apply {
-                    if (downloadKeyId != null) {
-                        addQueryParameter("download_key_id", downloadKeyId.toString())
-                    }
+            val outcome = if (directUrl != null) {
+                val requestBuilder = Request.Builder().url(directUrl)
+                if (directCookie != null) {
+                    requestBuilder.header("Cookie", directCookie)
                 }
-                .build()
+                if (directUserAgent != null) {
+                    requestBuilder.header("User-Agent", directUserAgent)
+                }
+                downloadClient.newCall(requestBuilder.build()).execute().use { response ->
+                    handleDownloadResponse(
+                        response = response,
+                        downloadClient = downloadClient,
+                        targetFile = targetFile,
+                        workId = workId,
+                        title = title,
+                        foregroundStarted = foregroundStarted,
+                        notificationId = notificationId
+                    )
+                }
+            } else {
+                // Obtain itch.io download session UUID
+                val session = apiService.createDownloadSession(gameId = gameId)
+                if (session.uuid.isBlank()) {
+                    error(session.errors?.joinToString(", ") ?: "Failed to create itch.io download session")
+                }
 
-            val initialRequest = Request.Builder().url(uploadUrl).build()
-            val completed = downloadClient.newCall(initialRequest).execute().use { initialResponse ->
-                if (!initialResponse.isSuccessful) {
-                    error("APK download failed (HTTP ${initialResponse.code})")
-                }
-                val contentType = initialResponse.header("Content-Type").orEmpty()
-                if (contentType.contains("application/json", ignoreCase = true)) {
-                    val jsonBody = initialResponse.body.string()
-                    val parsed = json.decodeFromString(DownloadUrlResponse.serializer(), jsonBody)
-                    val signedUrl = parsed.url
-                    if (signedUrl.isBlank()) {
-                        error(parsed.errors?.joinToString(", ") ?: "No signed download URL returned")
-                    }
-                    val cdnRequest = Request.Builder().url(signedUrl).build()
-                    downloadClient.newCall(cdnRequest).execute().use { cdnResponse ->
-                        if (!cdnResponse.isSuccessful) {
-                            error("APK download failed (HTTP ${cdnResponse.code})")
+                val uploadUrl = "https://api.itch.io/uploads/$uploadId/download".toHttpUrl()
+                    .newBuilder()
+                    .addQueryParameter("download_session_uuid", session.uuid)
+                    .apply {
+                        if (downloadKeyId != null) {
+                            addQueryParameter("download_key_id", downloadKeyId.toString())
                         }
-                        streamResponseToFile(
-                            response = cdnResponse,
-                            targetFile = targetFile,
-                            workId = workId,
-                            title = title,
-                            foregroundStarted = foregroundStarted,
-                            notificationId = notificationId
-                        )
                     }
-                } else {
-                    streamResponseToFile(
+                    .build()
+
+                val initialRequest = Request.Builder().url(uploadUrl).build()
+                downloadClient.newCall(initialRequest).execute().use { initialResponse ->
+                    handleDownloadResponse(
                         response = initialResponse,
+                        downloadClient = downloadClient,
                         targetFile = targetFile,
                         workId = workId,
                         title = title,
@@ -151,8 +146,19 @@ class ApkDownloadWorker @AssistedInject constructor(
                 }
             }
 
-            if (!completed) {
-                return@withContext Result.failure()
+            when (outcome) {
+                is DownloadOutcome.Cancelled -> return@withContext Result.failure()
+                is DownloadOutcome.NeedsWebCapture -> {
+                    downloadTaskDao.updateResult(
+                        workId = workId,
+                        status = STATUS_NEEDS_WEB_CAPTURE,
+                        apkFilePath = null,
+                        errorMessage = outcome.url,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    return@withContext Result.success()
+                }
+                DownloadOutcome.Completed -> Unit
             }
 
             downloadTaskDao.updateResult(
@@ -203,6 +209,78 @@ class ApkDownloadWorker @AssistedInject constructor(
         }
     }
 
+    private sealed interface DownloadOutcome {
+        data object Completed : DownloadOutcome
+        data object Cancelled : DownloadOutcome
+        data class NeedsWebCapture(val url: String) : DownloadOutcome
+    }
+
+    private suspend fun handleDownloadResponse(
+        response: Response,
+        downloadClient: OkHttpClient,
+        targetFile: File,
+        workId: String,
+        title: String,
+        foregroundStarted: Boolean,
+        notificationId: Int
+    ): DownloadOutcome {
+        if (!response.isSuccessful) {
+            error("Download failed (HTTP ${response.code})")
+        }
+        val contentType = response.header("Content-Type").orEmpty()
+        if (contentType.contains("application/json", ignoreCase = true)) {
+            val jsonBody = response.body.string()
+            val parsed = json.decodeFromString(DownloadUrlResponse.serializer(), jsonBody)
+            val signedUrl = parsed.url
+            if (signedUrl.isBlank()) {
+                error(parsed.errors?.joinToString(", ") ?: "No download URL returned")
+            }
+            val cdnRequest = Request.Builder().url(signedUrl).build()
+            return downloadClient.newCall(cdnRequest).execute().use { cdnResponse ->
+                if (!cdnResponse.isSuccessful) {
+                    error("Download failed (HTTP ${cdnResponse.code})")
+                }
+                val cdnContentType = cdnResponse.header("Content-Type").orEmpty()
+                if (cdnContentType.contains("text/html", ignoreCase = true)) {
+                    DownloadOutcome.NeedsWebCapture(cdnResponse.request.url.toString())
+                } else {
+                    val ok = streamResponseToFile(
+                        response = cdnResponse,
+                        targetFile = targetFile,
+                        workId = workId,
+                        title = title,
+                        foregroundStarted = foregroundStarted,
+                        notificationId = notificationId
+                    )
+                    if (ok) DownloadOutcome.Completed else DownloadOutcome.Cancelled
+                }
+            }
+        }
+        if (contentType.contains("text/html", ignoreCase = true)) {
+            return DownloadOutcome.NeedsWebCapture(response.request.url.toString())
+        }
+        val ok = streamResponseToFile(
+            response = response,
+            targetFile = targetFile,
+            workId = workId,
+            title = title,
+            foregroundStarted = foregroundStarted,
+            notificationId = notificationId
+        )
+        return if (ok) DownloadOutcome.Completed else DownloadOutcome.Cancelled
+    }
+
+    private fun buildSafeApkFilename(raw: String, gameId: Long, uploadId: Long): String {
+        val candidate = if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            ""
+        } else {
+            raw.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        }
+        val base = candidate.take(64).ifBlank { "game.apk" }
+        val withExt = if (base.endsWith(".apk", ignoreCase = true)) base else "$base.apk"
+        return "g${gameId}_u${uploadId}_$withExt"
+    }
+
     private suspend fun streamResponseToFile(
         response: Response,
         targetFile: File,
@@ -246,7 +324,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                     downloadedBytes += read
 
                     val now = System.currentTimeMillis()
-                    if (now - lastDbUpdateMs >= 250L) {
+                    if (now - lastDbUpdateMs >= 150L) {
                         lastDbUpdateMs = now
                         downloadTaskDao.updateProgress(
                             workId = workId,
@@ -351,6 +429,7 @@ class ApkDownloadWorker @AssistedInject constructor(
 
     companion object {
         const val CHANNEL_ID = "kitsch_downloads"
+        const val STATUS_NEEDS_WEB_CAPTURE = "NEEDS_WEB_CAPTURE"
         const val KEY_GAME_ID = "game_id"
         const val KEY_GAME_URL = "game_url"
         const val KEY_UPLOAD_ID = "upload_id"
@@ -360,5 +439,8 @@ class ApkDownloadWorker @AssistedInject constructor(
         const val KEY_FILENAME = "filename"
         const val KEY_BUILD_ID = "build_id"
         const val KEY_CHANNEL_NAME = "channel_name"
+        const val KEY_DIRECT_URL = "direct_url"
+        const val KEY_DIRECT_COOKIE = "direct_cookie"
+        const val KEY_DIRECT_USER_AGENT = "direct_user_agent"
     }
 }

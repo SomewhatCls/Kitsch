@@ -1,5 +1,8 @@
 package com.example.kitsch.feature.downloads
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -200,8 +203,13 @@ private fun DownloadTaskCard(
                     null
                 }
                 if (progress != null) {
+                    val smoothProgress by animateFloatAsState(
+                        targetValue = progress,
+                        animationSpec = tween(durationMillis = 180, easing = LinearEasing),
+                        label = "downloadsListProgress"
+                    )
                     LinearWavyProgressIndicator(
-                        progress = { progress },
+                        progress = { smoothProgress },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(

@@ -43,6 +43,57 @@ class UploadResolverTest {
     }
 
     @Test
+    fun `filterAndroidApkUploads recognizes traits p_android and excludes external links and html embeds`() {
+        val uploads = listOf(
+            ItchUploadDto(
+                id = 10,
+                gameId = 20,
+                filename = "play-store-link",
+                traits = listOf("p_android"),
+                storage = "external"
+            ),
+            ItchUploadDto(
+                id = 11,
+                gameId = 20,
+                filename = "web-build.zip",
+                traits = listOf("p_android"),
+                type = "html"
+            ),
+            ItchUploadDto(
+                id = 12,
+                gameId = 20,
+                filename = "game-butler-android",
+                traits = listOf("p_android"),
+                storage = "build",
+                size = 80_000
+            ),
+            ItchUploadDto(
+                id = 13,
+                gameId = 20,
+                filename = "game-demo.apk",
+                traits = listOf("p_android"),
+                demo = true,
+                size = 50_000
+            ),
+            ItchUploadDto(
+                id = 14,
+                gameId = 20,
+                filename = "game-full.apk",
+                traits = listOf("p_android"),
+                demo = false,
+                size = 90_000
+            )
+        )
+
+        val filtered = resolver.filterAndroidApkUploads(uploads)
+        assertEquals(4, filtered.size)
+        assertEquals(14L, filtered[0].id) // full hosted APK first
+        assertEquals(13L, filtered[1].id) // demo hosted APK second
+        assertEquals(12L, filtered[2].id) // butler build with p_android trait third
+        assertEquals(10L, filtered[3].id) // external Android download last
+    }
+
+    @Test
     fun `resolveInstallState maps NotOwned, Download, Downloading, ReadyToInstall, UpdateAvailable, and Play`() {
         val upload = resolver.filterAndroidApkUploads(
             listOf(

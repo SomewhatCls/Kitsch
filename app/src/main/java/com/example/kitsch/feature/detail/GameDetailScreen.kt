@@ -1,8 +1,16 @@
 package com.example.kitsch.feature.detail
 
+import android.annotation.SuppressLint
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -53,6 +61,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -104,6 +113,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
@@ -165,10 +175,13 @@ fun GameDetailScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    var captureWebViewUrl by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
         viewModel.effects.collect { effect ->
             when (effect) {
                 is GameDetailEffect.OpenCustomTab -> CustomTabsLauncher.launch(context, effect.url)
+                is GameDetailEffect.OpenDownloadCaptureWebView -> captureWebViewUrl = effect.url
                 is GameDetailEffect.LaunchPackage -> onLaunchPackage(effect.packageName)
                 is GameDetailEffect.RequestInstallApk -> onInstallApkRequest(effect)
                 GameDetailEffect.RequestUnknownSourcesPermission -> onRequestUnknownSources()
@@ -413,8 +426,13 @@ fun GameDetailScreen(
                                                     style = MaterialTheme.typography.labelLarge
                                                 )
                                                 if (currentInstall.progress != null) {
+                                                    val smoothProgress by animateFloatAsState(
+                                                        targetValue = currentInstall.progress,
+                                                        animationSpec = tween(durationMillis = 180, easing = LinearEasing),
+                                                        label = "detailDownloadProgress"
+                                                    )
                                                     LinearWavyProgressIndicator(
-                                                        progress = { currentInstall.progress },
+                                                        progress = { smoothProgress },
                                                         modifier = Modifier.fillMaxWidth()
                                                     )
                                                 } else {
@@ -594,29 +612,73 @@ fun GameDetailScreen(
                         text = "Add to Collection",
                         style = MaterialTheme.typography.titleLargeEmphasized
                     )
-                    if (uiState.collections.isEmpty()) {
-                        Text(
-                            text = "Sign in to use collections.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
-                    } else {
-                        uiState.collections.forEach { collection ->
-                            ListItem(
+                    when {
+                        !uiState.isAuthenticated -> {
+                            Text(
+                                text = "Sign in to use collections.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                            Button(
                                 onClick = {
-                                    viewModel.onEvent(GameDetailUiEvent.AddToCollection(collection.id))
+                                    viewModel.onEvent(GameDetailUiEvent.DismissCollectionSheet)
+                                    onNavigateToAuth()
                                 },
-                                supportingContent = { Text("${collection.gamesCount} games") },
-                                trailingContent = {
-                                    Text(
-                                        text = "Add",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                                modifier = Modifier.padding(top = 4.dp)
                             ) {
-                                Text(collection.title)
+                                Text("Sign in")
+                            }
+                        }
+                        uiState.isLoadingCollections && uiState.collections.isEmpty() -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ContainedLoadingIndicator()
+                            }
+                        }
+                        uiState.collectionsError != null && uiState.collections.isEmpty() -> {
+                            Text(
+                                text = uiState.collectionsError ?: "Could not load collections.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                            FilledTonalButton(
+                                onClick = { viewModel.onEvent(GameDetailUiEvent.OpenCollectionSheet) },
+                                modifier = Modifier.padding(top = 4.dp)
+                            ) {
+                                Text("Retry")
+                            }
+                        }
+                        uiState.collections.isEmpty() -> {
+                            Text(
+                                text = "No collections yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        }
+                        else -> {
+                            uiState.collections.forEach { collection ->
+                                ListItem(
+                                    onClick = {
+                                        viewModel.onEvent(GameDetailUiEvent.AddToCollection(collection.id))
+                                    },
+                                    supportingContent = { Text("${collection.gamesCount} games") },
+                                    trailingContent = {
+                                        Text(
+                                            text = "Add",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                ) {
+                                    Text(collection.title)
+                                }
                             }
                         }
                     }
@@ -629,6 +691,24 @@ fun GameDetailScreen(
                 images = images,
                 initialIndex = startIndex,
                 onDismiss = { viewerImages = null }
+            )
+        }
+        captureWebViewUrl?.let { targetUrl ->
+            DownloadCaptureWebViewDialog(
+                url = targetUrl,
+                onDownloadCaptured = { downloadUrl, cookie, userAgent, filename, contentLength ->
+                    captureWebViewUrl = null
+                    viewModel.onEvent(
+                        GameDetailUiEvent.CapturedExternalDownload(
+                            url = downloadUrl,
+                            cookie = cookie,
+                            userAgent = userAgent,
+                            filename = filename,
+                            contentLength = contentLength
+                        )
+                    )
+                },
+                onDismiss = { captureWebViewUrl = null }
             )
         }
 }
@@ -983,3 +1063,126 @@ private fun buildRunsAnnotatedString(
         }
     }
 }
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun DownloadCaptureWebViewDialog(
+    url: String,
+    onDownloadCaptured: (
+        downloadUrl: String,
+        cookie: String?,
+        userAgent: String?,
+        filename: String,
+        contentLength: Long
+    ) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var currentUrl by remember(url) { mutableStateOf(url) }
+    var captured by remember(url) { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = true
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    }
+                    Text(
+                        text = currentUrl.substringAfter("://").substringBefore("/").ifBlank { "External download" },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                HorizontalDivider()
+
+                var webViewRef by remember { mutableStateOf<WebView?>(null) }
+                DisposableEffect(Unit) {
+                    onDispose {
+                        webViewRef?.apply {
+                            stopLoading()
+                            destroy()
+                        }
+                        webViewRef = null
+                    }
+                }
+
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            webViewRef = this
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.setSupportMultipleWindows(false)
+
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val nextUrl = request?.url?.toString() ?: return false
+                                    if (nextUrl.startsWith("http://") || nextUrl.startsWith("https://")) {
+                                        currentUrl = nextUrl
+                                        return false
+                                    }
+                                    return true
+                                }
+
+                                override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                                    if (!finishedUrl.isNullOrBlank()) {
+                                        currentUrl = finishedUrl
+                                    }
+                                }
+                            }
+
+                            setDownloadListener { downloadUrl, userAgent, contentDisposition, mimetype, contentLength ->
+                                if (captured || downloadUrl.isNullOrBlank()) return@setDownloadListener
+                                captured = true
+                                val cookie = runCatching {
+                                    CookieManager.getInstance().getCookie(downloadUrl)
+                                }.getOrNull()
+                                val guessedName = URLUtil.guessFileName(
+                                    downloadUrl,
+                                    contentDisposition,
+                                    mimetype
+                                ).ifBlank { "download.apk" }
+                                post {
+                                    stopLoading()
+                                    onDownloadCaptured(
+                                        downloadUrl,
+                                        cookie,
+                                        userAgent,
+                                        guessedName,
+                                        contentLength
+                                    )
+                                }
+                            }
+
+                            loadUrl(url)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
