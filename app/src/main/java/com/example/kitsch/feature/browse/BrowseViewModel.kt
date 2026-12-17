@@ -319,13 +319,14 @@ class BrowseViewModel @Inject constructor(
                 allowNsfw = allowNsfw
             )
             result.onSuccess { items ->
+                val uniqueItems = items.distinctBy { it.url }
                 updateCategoryFeed(sort) { feed ->
                     feed.copy(
-                        games = items,
+                        games = uniqueItems,
                         isLoading = false,
                         isRefreshing = false,
                         currentPage = 1,
-                        hasMorePages = items.size >= 24,
+                        hasMorePages = uniqueItems.size >= 24,
                         errorMessage = null,
                         hasLoaded = true
                     )
@@ -401,13 +402,14 @@ class BrowseViewModel @Inject constructor(
                 )
             }
             result.onSuccess { items ->
+                val uniqueItems = items.distinctBy { it.url }
                 _uiState.update {
                     it.copy(
-                        games = items,
+                        games = uniqueItems,
                         isLoading = false,
                         isRefreshing = false,
                         currentPage = 1,
-                        hasMorePages = items.size >= 24,
+                        hasMorePages = uniqueItems.size >= 24,
                         errorMessage = null
                     )
                 }

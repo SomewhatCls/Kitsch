@@ -46,12 +46,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -311,29 +311,34 @@ fun GameDetailScreen(
                     }
                     else -> {
                         val detail = uiState.detail
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(top = 8.dp, bottom = 104.dp),
+                        val heroImage = detail?.coverUrl ?: uiState.fallbackCoverUrl
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
-                            val heroImage = detail?.coverUrl ?: uiState.fallbackCoverUrl
                             if (!heroImage.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = heroImage,
-                                    contentDescription = displayTitle,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                        .aspectRatio(16f / 9f)
-                                        .clip(RoundedCornerShape(28.dp))
-                                        .clickable { viewerImages = listOf(heroImage) to 0 }
-                                )
+                                item(key = "hero", contentType = "hero") {
+                                    AsyncImage(
+                                        model = heroImage,
+                                        contentDescription = displayTitle,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp)
+                                            .aspectRatio(16f / 9f)
+                                            .clip(RoundedCornerShape(28.dp))
+                                            .clickable { viewerImages = listOf(heroImage) to 0 }
+                                    )
+                                }
                             }
 
                             if (detail != null) {
+                                item(key = "header_meta_and_screenshots", contentType = "meta") {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                 // Metadata row (Price, Rating, Genre, Status) with uniform 32.dp pill alignment
                                 FlowRow(
                                     modifier = Modifier
@@ -554,50 +559,62 @@ fun GameDetailScreen(
                                         }
                                     }
                                 }
+                                    }
+                                }
 
-                                // Rich Formatted Description (headings, bold/italic/links, bullet lists, inline images)
+                                // Rich Formatted Description lazily rendered per block
                                 if (detail.descriptionBlocks.isNotEmpty()) {
-                                    RichDescriptionContent(
-                                        blocks = detail.descriptionBlocks,
-                                        onOpenLink = { url -> CustomTabsLauncher.launch(context, url) },
-                                        onImageClick = { url -> viewerImages = listOf(url) to 0 },
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
+                                    itemsIndexed(
+                                        items = detail.descriptionBlocks,
+                                        key = { index, _ -> "desc_$index" },
+                                        contentType = { _, block -> block::class.simpleName ?: "block" }
+                                    ) { _, block ->
+                                        DescriptionBlockItem(
+                                            block = block,
+                                            onOpenLink = { url -> CustomTabsLauncher.launch(context, url) },
+                                            onImageClick = { url -> viewerImages = listOf(url) to 0 },
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
+                                    }
                                 } else if (detail.description.isNotBlank()) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "About",
-                                            style = MaterialTheme.typography.titleMediumEmphasized
-                                        )
-                                        Text(
-                                            text = detail.description,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                                    item(key = "plain_description", contentType = "plain_description") {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "About",
+                                                style = MaterialTheme.typography.titleMediumEmphasized
+                                            )
+                                            Text(
+                                                text = detail.description,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     }
                                 }
 
                                 if (detail.tags.isNotEmpty()) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Tags",
-                                            style = MaterialTheme.typography.titleMediumEmphasized
-                                        )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    item(key = "tags", contentType = "tags") {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            detail.tags.forEach { tag ->
-                                                AssistChip(
-                                                    onClick = { onTagClick(tag) },
-                                                    label = { Text("#$tag") }
-                                                )
+                                            Text(
+                                                text = "Tags",
+                                                style = MaterialTheme.typography.titleMediumEmphasized
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                detail.tags.forEach { tag ->
+                                                    AssistChip(
+                                                        onClick = { onTagClick(tag) },
+                                                        label = { Text("#$tag") }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1000,113 +1017,119 @@ private fun ZoomableImagePage(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun RichDescriptionContent(
-    blocks: List<DescriptionBlock>,
+private fun DescriptionBlockItem(
+    block: DescriptionBlock,
     onOpenLink: (String) -> Unit,
     onImageClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val linkColor = MaterialTheme.colorScheme.primary
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        blocks.forEach { block ->
-            when (block) {
-                is DescriptionBlock.Heading -> {
-                    val style = when (block.level) {
-                        1 -> MaterialTheme.typography.headlineSmallEmphasized
-                        2 -> MaterialTheme.typography.titleLargeEmphasized
-                        else -> MaterialTheme.typography.titleMediumEmphasized
+    when (block) {
+        is DescriptionBlock.Heading -> {
+            val style = when (block.level) {
+                1 -> MaterialTheme.typography.headlineSmallEmphasized
+                2 -> MaterialTheme.typography.titleLargeEmphasized
+                else -> MaterialTheme.typography.titleMediumEmphasized
+            }
+            val annotated = remember(block.runs, linkColor) {
+                buildRunsAnnotatedString(block.runs, linkColor, onOpenLink)
+            }
+            Text(
+                text = annotated,
+                style = style,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = modifier.padding(top = 6.dp)
+            )
+        }
+
+        is DescriptionBlock.Paragraph -> {
+            val annotated = remember(block.runs, linkColor) {
+                buildRunsAnnotatedString(block.runs, linkColor, onOpenLink)
+            }
+            Text(
+                text = annotated,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = if (block.centered) TextAlign.Center else TextAlign.Start,
+                modifier = modifier.fillMaxWidth()
+            )
+        }
+
+        is DescriptionBlock.BulletList -> {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = modifier.padding(start = 6.dp)
+            ) {
+                block.items.forEach { itemRuns ->
+                    val annotated = remember(itemRuns, linkColor) {
+                        buildRunsAnnotatedString(itemRuns, linkColor, onOpenLink)
                     }
-                    Text(
-                        text = buildRunsAnnotatedString(block.runs, linkColor, onOpenLink),
-                        style = style,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-
-                is DescriptionBlock.Paragraph -> {
-                    Text(
-                        text = buildRunsAnnotatedString(block.runs, linkColor, onOpenLink),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = if (block.centered) TextAlign.Center else TextAlign.Start,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                is DescriptionBlock.BulletList -> {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(start = 6.dp)
-                    ) {
-                        block.items.forEach { itemRuns ->
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "•",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = buildRunsAnnotatedString(itemRuns, linkColor, onOpenLink),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                is DescriptionBlock.Quote -> {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(16.dp),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                            Box(
-                                modifier = Modifier
-                                    .width(4.dp)
-                                    .fillMaxHeight()
-                                    .background(MaterialTheme.colorScheme.primary)
-                            )
-                            Text(
-                                text = buildRunsAnnotatedString(block.runs, linkColor, onOpenLink),
-                                style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = annotated,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
+            }
+        }
 
-                is DescriptionBlock.InlineImage -> {
-                    AsyncImage(
-                        model = block.url,
-                        contentDescription = block.alt,
-                        contentScale = ContentScale.FillWidth,
+        is DescriptionBlock.Quote -> {
+            val annotated = remember(block.runs, linkColor) {
+                buildRunsAnnotatedString(block.runs, linkColor, onOpenLink)
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
+                modifier = modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { onImageClick(block.url) }
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary)
                     )
-                }
-
-                DescriptionBlock.Divider -> {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(vertical = 4.dp)
+                    Text(
+                        text = annotated,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
                     )
                 }
             }
+        }
+
+        is DescriptionBlock.InlineImage -> {
+            AsyncImage(
+                model = block.url,
+                contentDescription = block.alt,
+                contentScale = ContentScale.FillWidth,
+                modifier = modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onImageClick(block.url) }
+            )
+        }
+
+        DescriptionBlock.Divider -> {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = modifier.padding(vertical = 4.dp)
+            )
         }
     }
 }

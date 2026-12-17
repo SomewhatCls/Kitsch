@@ -30,7 +30,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -88,7 +88,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -421,7 +420,7 @@ fun BrowseScreen(
                         CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
                             HorizontalPager(
                                 state = pagerState,
-                                beyondViewportPageCount = 1,
+                                beyondViewportPageCount = 0,
                                 flingBehavior = PagerDefaults.flingBehavior(
                                     state = pagerState,
                                     snapPositionalThreshold = 0.55f
@@ -684,6 +683,16 @@ private fun BrowseGamesGridContent(
             }
         }
         else -> {
+            LaunchedEffect(gridState, hasMorePages, currentPage, games.size) {
+                if (!hasMorePages || games.isEmpty()) return@LaunchedEffect
+                snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                    .distinctUntilChanged()
+                    .collect { lastVisible ->
+                        if (lastVisible >= games.lastIndex - 4) {
+                            onLoadNextPage()
+                        }
+                    }
+            }
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Adaptive(minSize = 172.dp),
@@ -697,15 +706,11 @@ private fun BrowseGamesGridContent(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(
+                items(
                     items = games,
-                    key = { index, item -> "${item.url}_$index" }
-                ) { index, game ->
-                    if (index >= games.lastIndex - 4 && hasMorePages) {
-                        LaunchedEffect(index, currentPage) {
-                            onLoadNextPage()
-                        }
-                    }
+                    key = { it.url },
+                    contentType = { "game_card" }
+                ) { game ->
                     GameGridCard(
                         game = game,
                         isInstalled = isInstalled(game),
@@ -715,7 +720,7 @@ private fun BrowseGamesGridContent(
                 }
 
                 if (isLoadingMore) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(span = { GridItemSpan(maxLineSpan) }, contentType = "loading_more") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -756,9 +761,7 @@ private fun GameGridCard(
                     model = game.coverUrl,
                     contentDescription = game.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    modifier = Modifier.fillMaxSize()
                 )
                 if (isInstalled || isOwned) {
                     Surface(
