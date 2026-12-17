@@ -4,6 +4,11 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -38,6 +43,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -135,6 +141,22 @@ fun LibraryScreen(
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            AnimatedVisibility(
+                visible = !uiState.isSelectionMode &&
+                    uiState.selectedCollection == null &&
+                    uiState.selectedTab == LibraryTab.INSTALLED &&
+                    uiState.installedGames.isNotEmpty(),
+                enter = scaleIn() + fadeIn(),
+                exit = scaleOut() + fadeOut()
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = { viewModel.onEvent(LibraryUiEvent.CheckUpdates) },
+                    icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+                    text = { Text("Check updates") }
+                )
+            }
+        },
         topBar = {
             val collectionSubtitle = if (!uiState.isSelectionMode) {
                 uiState.selectedCollection?.let { "${it.gamesCount} games" }
@@ -181,13 +203,6 @@ fun LibraryScreen(
                             modifier = Modifier.padding(end = 8.dp)
                         ) {
                             Icon(Icons.Default.DeleteOutline, contentDescription = "Uninstall selected")
-                        }
-                    } else if (uiState.selectedTab == LibraryTab.INSTALLED && uiState.installedGames.isNotEmpty()) {
-                        FilledTonalIconButton(
-                            onClick = { viewModel.onEvent(LibraryUiEvent.CheckUpdates) },
-                            modifier = Modifier.padding(end = 8.dp)
-                        ) {
-                            Icon(Icons.Default.SystemUpdate, contentDescription = "Check for updates")
                         }
                     }
                 },
@@ -476,7 +491,7 @@ private fun InstalledGamesList(
     val haptics = LocalHapticFeedback.current
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
