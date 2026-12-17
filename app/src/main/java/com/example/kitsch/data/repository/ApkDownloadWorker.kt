@@ -1,18 +1,16 @@
 package com.example.kitsch.data.repository
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
-import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.example.kitsch.core.database.DownloadTaskDao
 import com.example.kitsch.core.installer.ApkInstaller
+import com.example.kitsch.core.notifications.AppForegroundTracker
+import com.example.kitsch.core.notifications.DownloadNotificationManager
 import com.example.kitsch.data.api.DownloadUrlResponse
 import com.example.kitsch.data.api.ItchApiService
 import dagger.assisted.Assisted
@@ -35,23 +33,19 @@ class ApkDownloadWorker @AssistedInject constructor(
     private val okHttpClient: OkHttpClient,
     private val downloadTaskDao: DownloadTaskDao,
     private val apkInstaller: ApkInstaller,
+    private val appForegroundTracker: AppForegroundTracker,
+    private val downloadNotificationManager: DownloadNotificationManager,
     private val json: Json
 ) : CoroutineWorker(appContext, params) {
 
-    private val notificationManager: NotificationManager by lazy {
-        appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    }
-
     override suspend fun getForegroundInfo(): ForegroundInfo {
-        ensureNotificationChannel()
-        val title = inputData.getString(KEY_TITLE) ?: "Game APK"
-        return createForegroundInfo(title = title, workIdHash = id.toString().hashCode())
+        downloadNotificationManager.ensureChannels()
+        val title = inputData.getString(KEY_TITLE) ?: "Game"
+        return createForegroundInfo(workId = id.toString(), title = title)
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val workId = id.toString()
-        val workIdHash = workId.hashCode()
-        val notificationId = notificationIdFor(workIdHash)
         val gameId = inputData.getLong(KEY_GAME_ID, 0L)
         val gameUrl = inputData.getString(KEY_GAME_URL).orEmpty()
         val uploadId = inputData.getLong(KEY_UPLOAD_ID, 0L)
@@ -69,13 +63,13 @@ class ApkDownloadWorker @AssistedInject constructor(
             return@withContext Result.failure()
         }
 
-        ensureNotificationChannel()
+        downloadNotificationManager.ensureChannels()
         // Promote to foreground once at start with a valid monochrome status-bar icon.
         // Progress updates below use NotificationManager.notify() instead of re-invoking
         // setForeground(), avoiding ForegroundServiceStartNotAllowedException if backgrounded.
-        val foregroundStarted = runCatching {
-            setForeground(createForegroundInfo(title = title, workIdHash = workIdHash))
-        }.isSuccess
+        runCatching {
+            setForeground(createForegroundInfo(workId = workId, title = title))
+        }
 
         try {
             downloadTaskDao.updateProgress(
@@ -110,9 +104,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                         downloadClient = downloadClient,
                         targetFile = targetFile,
                         workId = workId,
-                        title = title,
-                        foregroundStarted = foregroundStarted,
-                        notificationId = notificationId
+                        title = title
                     )
                 }
             } else {
@@ -139,16 +131,18 @@ class ApkDownloadWorker @AssistedInject constructor(
                         downloadClient = downloadClient,
                         targetFile = targetFile,
                         workId = workId,
-                        title = title,
-                        foregroundStarted = foregroundStarted,
-                        notificationId = notificationId
+                        title = title
                     )
                 }
             }
 
             when (outcome) {
-                is DownloadOutcome.Cancelled -> return@withContext Result.failure()
+                is DownloadOutcome.Cancelled -> {
+                    downloadNotificationManager.cancelProgress(workId)
+                    return@withContext Result.failure()
+                }
                 is DownloadOutcome.NeedsWebCapture -> {
+                    downloadNotificationManager.cancelProgress(workId)
                     downloadTaskDao.updateResult(
                         workId = workId,
                         status = STATUS_NEEDS_WEB_CAPTURE,
@@ -168,36 +162,53 @@ class ApkDownloadWorker @AssistedInject constructor(
                 errorMessage = null,
                 updatedAtMillis = System.currentTimeMillis()
             )
+            downloadNotificationManager.cancelProgress(workId)
 
-            // Automatically launch system installer right after download finishes
-            if (apkInstaller.canRequestPackageInstalls()) {
-                downloadTaskDao.updateResult(
+            if (appForegroundTracker.isInForeground) {
+                // User is already in the app: launch the installer directly without posting a completion notification
+                if (apkInstaller.canRequestPackageInstalls()) {
+                    downloadTaskDao.updateResult(
+                        workId = workId,
+                        status = "INSTALLING",
+                        apkFilePath = targetFile.absolutePath,
+                        errorMessage = null,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    apkInstaller.installApk(
+                        apkFilePath = targetFile.absolutePath,
+                        gameId = gameId,
+                        gameUrl = gameUrl,
+                        title = title,
+                        coverUrl = coverUrl,
+                        uploadId = uploadId,
+                        buildId = buildId,
+                        channelName = channelName
+                    )
+                    downloadTaskDao.updateResult(
+                        workId = workId,
+                        status = "COMPLETED",
+                        apkFilePath = targetFile.absolutePath,
+                        errorMessage = null,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                }
+            } else {
+                // User is outside the app: notify them that the download is ready to install
+                downloadNotificationManager.notifyReadyToInstall(
                     workId = workId,
-                    status = "INSTALLING",
-                    apkFilePath = targetFile.absolutePath,
-                    errorMessage = null,
-                    updatedAtMillis = System.currentTimeMillis()
-                )
-                apkInstaller.installApk(
-                    apkFilePath = targetFile.absolutePath,
                     gameId = gameId,
                     gameUrl = gameUrl,
                     title = title,
                     coverUrl = coverUrl,
                     uploadId = uploadId,
                     buildId = buildId,
-                    channelName = channelName
-                )
-                downloadTaskDao.updateResult(
-                    workId = workId,
-                    status = "COMPLETED",
-                    apkFilePath = targetFile.absolutePath,
-                    errorMessage = null,
-                    updatedAtMillis = System.currentTimeMillis()
+                    channelName = channelName,
+                    apkFilePath = targetFile.absolutePath
                 )
             }
             Result.success()
         } catch (e: Exception) {
+            downloadNotificationManager.cancelProgress(workId)
             downloadTaskDao.updateResult(
                 workId = workId,
                 status = "FAILED",
@@ -220,9 +231,7 @@ class ApkDownloadWorker @AssistedInject constructor(
         downloadClient: OkHttpClient,
         targetFile: File,
         workId: String,
-        title: String,
-        foregroundStarted: Boolean,
-        notificationId: Int
+        title: String
     ): DownloadOutcome {
         if (!response.isSuccessful) {
             error("Download failed (HTTP ${response.code})")
@@ -248,9 +257,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                         response = cdnResponse,
                         targetFile = targetFile,
                         workId = workId,
-                        title = title,
-                        foregroundStarted = foregroundStarted,
-                        notificationId = notificationId
+                        title = title
                     )
                     if (ok) DownloadOutcome.Completed else DownloadOutcome.Cancelled
                 }
@@ -263,9 +270,7 @@ class ApkDownloadWorker @AssistedInject constructor(
             response = response,
             targetFile = targetFile,
             workId = workId,
-            title = title,
-            foregroundStarted = foregroundStarted,
-            notificationId = notificationId
+            title = title
         )
         return if (ok) DownloadOutcome.Completed else DownloadOutcome.Cancelled
     }
@@ -285,9 +290,7 @@ class ApkDownloadWorker @AssistedInject constructor(
         response: Response,
         targetFile: File,
         workId: String,
-        title: String,
-        foregroundStarted: Boolean,
-        notificationId: Int
+        title: String
     ): Boolean {
         val body = response.body
         val totalBytes = body.contentLength().coerceAtLeast(0L)
@@ -301,6 +304,13 @@ class ApkDownloadWorker @AssistedInject constructor(
             bytesDownloaded = 0L,
             totalBytes = totalBytes,
             updatedAtMillis = System.currentTimeMillis()
+        )
+        downloadNotificationManager.notifyProgress(
+            workId = workId,
+            title = title,
+            progress = if (totalBytes > 0L) 0 else -1,
+            downloadedBytes = 0L,
+            totalBytes = totalBytes
         )
 
         body.byteStream().use { input ->
@@ -334,22 +344,16 @@ class ApkDownloadWorker @AssistedInject constructor(
                             updatedAtMillis = now
                         )
                     }
-                    if (foregroundStarted && now - lastNotifUpdateMs >= 600L) {
+                    if (now - lastNotifUpdateMs >= 500L) {
                         lastNotifUpdateMs = now
                         val pct = if (totalBytes > 0L) ((downloadedBytes * 100) / totalBytes).toInt() else -1
-                        runCatching {
-                            if (notificationManager.areNotificationsEnabled()) {
-                                notificationManager.notify(
-                                    notificationId,
-                                    buildDownloadNotification(
-                                        title = title,
-                                        progress = pct,
-                                        downloadedBytes = downloadedBytes,
-                                        totalBytes = totalBytes
-                                    )
-                                )
-                            }
-                        }
+                        downloadNotificationManager.notifyProgress(
+                            workId = workId,
+                            title = title,
+                            progress = pct,
+                            downloadedBytes = downloadedBytes,
+                            totalBytes = totalBytes
+                        )
                     }
                 }
                 output.flush()
@@ -366,54 +370,16 @@ class ApkDownloadWorker @AssistedInject constructor(
         return true
     }
 
-    private fun ensureNotificationChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Game Downloads",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "Progress notifications for game APK downloads"
-        }
-        notificationManager.createNotificationChannel(channel)
-    }
-
-    private fun buildDownloadNotification(
-        title: String,
-        progress: Int,
-        downloadedBytes: Long = 0L,
-        totalBytes: Long = 0L
-    ): Notification {
-        val builder = NotificationCompat.Builder(appContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Downloading $title")
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-
-        if (progress in 0..100 && totalBytes > 0L) {
-            builder.setProgress(100, progress, false)
-            builder.setContentText("${formatMegabytes(downloadedBytes)} / ${formatMegabytes(totalBytes)}")
-        } else if (downloadedBytes > 0L) {
-            builder.setProgress(0, 0, true)
-            builder.setContentText(formatMegabytes(downloadedBytes))
-        } else {
-            builder.setProgress(0, 0, true)
-            builder.setContentText("Preparing download...")
-        }
-        return builder.build()
-    }
-
-    private fun formatMegabytes(bytes: Long): String {
-        val mb = bytes / (1024.0 * 1024.0)
-        return "${"%.1f".format(mb)} MB"
-    }
-
     private fun createForegroundInfo(
-        title: String,
-        workIdHash: Int
+        workId: String,
+        title: String
     ): ForegroundInfo {
-        val notificationId = notificationIdFor(workIdHash)
-        val notification = buildDownloadNotification(title = title, progress = -1)
+        val notificationId = downloadNotificationManager.progressNotificationId(workId)
+        val notification = downloadNotificationManager.buildProgressNotification(
+            workId = workId,
+            title = title,
+            progress = -1
+        )
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(
                 notificationId,
@@ -425,10 +391,7 @@ class ApkDownloadWorker @AssistedInject constructor(
         }
     }
 
-    private fun notificationIdFor(workIdHash: Int): Int = 4000 + (workIdHash and 0x7FFF)
-
     companion object {
-        const val CHANNEL_ID = "kitsch_downloads"
         const val STATUS_NEEDS_WEB_CAPTURE = "NEEDS_WEB_CAPTURE"
         const val KEY_GAME_ID = "game_id"
         const val KEY_GAME_URL = "game_url"

@@ -56,7 +56,8 @@ import com.example.kitsch.feature.library.LibraryScreen
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun KitschApp(
-    themeViewModel: AppThemeViewModel = hiltViewModel()
+    themeViewModel: AppThemeViewModel = hiltViewModel(),
+    openDownloadsSignal: Int = 0
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -73,6 +74,12 @@ fun KitschApp(
     var pendingBrowseTag by remember { mutableStateOf<String?>(null) }
     var pendingBrowseReset by remember { mutableStateOf(false) }
     var activeGamePageTheme by remember { mutableStateOf<GamePageTheme?>(null) }
+
+    LaunchedEffect(openDownloadsSignal) {
+        if (openDownloadsSignal > 0) {
+            topLevelBackStack.selectTopLevel(KitschNavKey.Downloads)
+        }
+    }
 
     val currentTopKey = topLevelBackStack.backStack.lastOrNull()
     val isViewingDetail = currentTopKey is KitschNavKey.Detail

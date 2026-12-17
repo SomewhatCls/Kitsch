@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.example.kitsch.core.database.DownloadTaskDao
 import com.example.kitsch.core.database.DownloadTaskEntity
+import com.example.kitsch.core.notifications.DownloadNotificationManager
 import com.example.kitsch.data.settings.UserPreferencesStore
 import com.example.kitsch.domain.model.GameUpload
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -24,7 +25,8 @@ import javax.inject.Singleton
 class DownloadRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloadTaskDao: DownloadTaskDao,
-    private val userPreferencesStore: UserPreferencesStore
+    private val userPreferencesStore: UserPreferencesStore,
+    private val downloadNotificationManager: DownloadNotificationManager
 ) {
     private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
 
@@ -163,6 +165,8 @@ class DownloadRepository @Inject constructor(
 
     suspend fun cancelDownload(workId: String) = withContext(Dispatchers.IO) {
         runCatching { workManager.cancelWorkById(UUID.fromString(workId)) }
+        downloadNotificationManager.cancelProgress(workId)
+        downloadNotificationManager.cancelReadyToInstall(workId)
         downloadTaskDao.updateResult(
             workId = workId,
             status = "CANCELLED",
@@ -173,6 +177,8 @@ class DownloadRepository @Inject constructor(
     }
 
     suspend fun removeTask(workId: String) = withContext(Dispatchers.IO) {
+        downloadNotificationManager.cancelProgress(workId)
+        downloadNotificationManager.cancelReadyToInstall(workId)
         val task = downloadTaskDao.getByWorkId(workId)
         task?.apkFilePath?.let { path ->
             runCatching { File(path).delete() }
