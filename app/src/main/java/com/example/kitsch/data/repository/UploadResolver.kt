@@ -49,6 +49,7 @@ class UploadResolver @Inject constructor() {
                     .thenBy { it.demo }
                     .thenByDescending { it.buildId ?: it.build?.id ?: 0L }
                     .thenByDescending { it.size }
+                    .thenByDescending { it.id }
             )
             .map { dto ->
                 val isExternal = dto.storage.equals("external", ignoreCase = true) ||
@@ -120,19 +121,14 @@ class UploadResolver @Inject constructor() {
 
         // 3. Installed on device (check if update is available)
         if (installed != null && installed.isPresentOnDevice) {
-            val remoteBuildId = preferredUpload?.buildId
-            val hasNewerBuild = preferredUpload != null &&
-                remoteBuildId != null &&
-                installed.buildId != null &&
-                remoteBuildId > installed.buildId
-            val hasNewerUpload = preferredUpload != null &&
-                (remoteBuildId == null || installed.buildId == null) &&
-                installed.uploadId > 0L &&
-                preferredUpload.id != installed.uploadId
-
-            if (hasNewerBuild || hasNewerUpload) {
+            val updateUpload = findUpdateUpload(
+                androidUploads = androidUploads,
+                installedUploadId = installed.uploadId,
+                installedBuildId = installed.buildId
+            )
+            if (updateUpload != null) {
                 return InstallState.UpdateAvailable(
-                    upload = preferredUpload,
+                    upload = updateUpload,
                     downloadKeyId = downloadKeyId,
                     packageName = installed.packageName,
                     installedBuildId = installed.buildId
@@ -166,6 +162,42 @@ class UploadResolver @Inject constructor() {
             upload = preferredUpload,
             downloadKeyId = downloadKeyId
         )
+    }
+
+    /**
+     * Determines whether an installed game has a genuine update among [androidUploads].
+     * Prefers matching the exact upload ID the user installed so games with multiple
+     * Android APKs (e.g. different ABIs or editions) do not trigger false update loops.
+     */
+    fun findUpdateUpload(
+        androidUploads: List<GameUpload>,
+        installedUploadId: Long,
+        installedBuildId: Long?
+    ): GameUpload? {
+        if (androidUploads.isEmpty()) return null
+
+        val matchingUpload = if (installedUploadId > 0L) {
+            androidUploads.firstOrNull { it.id == installedUploadId }
+        } else {
+            null
+        }
+        if (matchingUpload != null) {
+            val remoteBuildId = matchingUpload.buildId
+            return if (remoteBuildId != null && installedBuildId != null && remoteBuildId > installedBuildId) {
+                matchingUpload
+            } else {
+                null
+            }
+        }
+
+        val preferred = androidUploads.firstOrNull() ?: return null
+        val remoteBuildId = preferred.buildId
+        val hasUpdate = when {
+            remoteBuildId != null && installedBuildId != null -> remoteBuildId > installedBuildId
+            installedUploadId > 0L -> preferred.id != installedUploadId
+            else -> false
+        }
+        return if (hasUpdate) preferred else null
     }
 
     companion object {

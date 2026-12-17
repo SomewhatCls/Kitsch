@@ -200,36 +200,36 @@ class LibraryRepository @Inject constructor(
         installed: InstalledGameItem,
         isAuthenticated: Boolean
     ): AvailableGameUpdate? = withContext(Dispatchers.IO) {
-        val wharfHasUpdate = checkWharfUpdate(installed)
-        if (!isAuthenticated || installed.gameId <= 0L) {
-            return@withContext if (wharfHasUpdate) {
-                AvailableGameUpdate(
-                    gameId = installed.gameId,
-                    upload = null,
-                    downloadKeyId = null
+        if (isAuthenticated && installed.gameId > 0L) {
+            val downloadKeyId = getCachedDownloadKeyId(installed.gameId)
+            val uploads = fetchAndroidUploads(
+                gameId = installed.gameId,
+                downloadKeyId = downloadKeyId
+            ).getOrNull()
+            if (uploads != null) {
+                val updateUpload = uploadResolver.findUpdateUpload(
+                    androidUploads = uploads,
+                    installedUploadId = installed.uploadId,
+                    installedBuildId = installed.buildId
                 )
-            } else {
-                null
+                return@withContext if (updateUpload != null) {
+                    AvailableGameUpdate(
+                        gameId = installed.gameId,
+                        upload = updateUpload,
+                        downloadKeyId = downloadKeyId
+                    )
+                } else {
+                    null
+                }
             }
         }
-        val downloadKeyId = getCachedDownloadKeyId(installed.gameId)
-        val uploads = fetchAndroidUploads(
-            gameId = installed.gameId,
-            downloadKeyId = downloadKeyId
-        ).getOrNull()
-        val preferred = uploads?.firstOrNull()
-        val remoteBuildId = preferred?.buildId
-        val hasApiUpdate = when {
-            preferred == null -> false
-            remoteBuildId != null && installed.buildId != null -> remoteBuildId > installed.buildId
-            installed.uploadId > 0L -> preferred.id != installed.uploadId
-            else -> false
-        }
-        if (hasApiUpdate || wharfHasUpdate) {
+
+        val wharfHasUpdate = checkWharfUpdate(installed)
+        if (wharfHasUpdate) {
             AvailableGameUpdate(
                 gameId = installed.gameId,
-                upload = preferred,
-                downloadKeyId = downloadKeyId
+                upload = null,
+                downloadKeyId = null
             )
         } else {
             null
@@ -239,19 +239,11 @@ class LibraryRepository @Inject constructor(
     suspend fun checkWharfUpdate(installed: InstalledGameItem): Boolean = withContext(Dispatchers.IO) {
         val channel = installed.channelName ?: return@withContext false
         val target = extractWharfTarget(installed.gameUrl) ?: return@withContext false
+        val installedBuildId = installed.buildId ?: return@withContext false
         runCatching {
             val response = apiService.getWharfLatest(target = target, channelName = channel)
-            val latest = response.latest?.trim()
-            if (latest.isNullOrBlank()) {
-                false
-            } else {
-                val latestLong = latest.toLongOrNull()
-                if (latestLong != null && installed.buildId != null) {
-                    latestLong > installed.buildId
-                } else {
-                    installed.installedVersion != null && latest != installed.installedVersion
-                }
-            }
+            val latestLong = response.latest?.trim()?.toLongOrNull() ?: return@runCatching false
+            latestLong > installedBuildId
         }.getOrDefault(false)
     }
 

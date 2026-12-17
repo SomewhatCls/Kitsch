@@ -243,4 +243,54 @@ class UploadResolverTest {
         assertEquals(true, UploadResolver.isExternalDownloadUrl("https://youngnaughty.net/game.apk"))
         assertEquals(true, UploadResolver.isExternalDownloadUrl("https://pub-12345.r2.dev/game.apk"))
     }
+
+    @Test
+    fun `findUpdateUpload does not false-positive when user installed a secondary android upload`() {
+        val uploads = resolver.filterAndroidApkUploads(
+            listOf(
+                ItchUploadDto(
+                    id = 100,
+                    gameId = 1,
+                    filename = "game-universal.apk",
+                    size = 50_000_000,
+                    pAndroid = true,
+                    buildId = 500
+                ),
+                ItchUploadDto(
+                    id = 101,
+                    gameId = 1,
+                    filename = "game-arm64.apk",
+                    size = 30_000_000,
+                    pAndroid = true,
+                    buildId = 500
+                )
+            )
+        )
+
+        // Installed upload 101 (not the largest/first upload), same build -> no update
+        assertEquals(
+            null,
+            resolver.findUpdateUpload(
+                androidUploads = uploads,
+                installedUploadId = 101L,
+                installedBuildId = 500L
+            )
+        )
+
+        // Installed upload 101, older build -> update points to upload 101
+        val update = resolver.findUpdateUpload(
+            androidUploads = uploads,
+            installedUploadId = 101L,
+            installedBuildId = 450L
+        )
+        assertEquals(101L, update?.id)
+
+        // Installed old upload 99 that was deleted and replaced by 100/101 -> update points to preferred (100)
+        val replaced = resolver.findUpdateUpload(
+            androidUploads = uploads,
+            installedUploadId = 99L,
+            installedBuildId = null
+        )
+        assertEquals(100L, replaced?.id)
+    }
 }
