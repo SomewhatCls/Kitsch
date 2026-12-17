@@ -25,7 +25,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -60,11 +65,13 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,9 +80,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import kotlinx.coroutines.launch
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -99,6 +109,29 @@ fun LibraryScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
+    val tabs = LibraryTab.entries
+    val pagerState = rememberPagerState(
+        initialPage = tabs.indexOf(uiState.selectedTab).coerceAtLeast(0),
+        pageCount = { tabs.size }
+    )
+    val installedListState = rememberLazyListState()
+    val ownedListState = rememberLazyListState()
+    val collectionsListState = rememberLazyListState()
+
+    LaunchedEffect(pagerState.settledPage) {
+        val settledTab = tabs[pagerState.settledPage]
+        if (settledTab != uiState.selectedTab) {
+            viewModel.onEvent(LibraryUiEvent.SelectTab(settledTab))
+        }
+    }
+
+    LaunchedEffect(uiState.selectedTab) {
+        val targetIndex = tabs.indexOf(uiState.selectedTab).coerceAtLeast(0)
+        if (!pagerState.isScrollInProgress && pagerState.currentPage != targetIndex) {
+            pagerState.animateScrollToPage(targetIndex)
+        }
+    }
 
     var uninstallQueue by remember { mutableStateOf<List<String>>(emptyList()) }
     val uninstallLauncher = rememberLauncherForActivityResult(
@@ -219,7 +252,6 @@ fun LibraryScreen(
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
             if (uiState.selectedCollection == null) {
-                val tabs = LibraryTab.entries
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -235,7 +267,12 @@ fun LibraryScreen(
                         ToggleButton(
                             checked = uiState.selectedTab == tab,
                             onCheckedChange = { checked ->
-                                if (checked) viewModel.onEvent(LibraryUiEvent.SelectTab(tab))
+                                if (checked) {
+                                    viewModel.onEvent(LibraryUiEvent.SelectTab(tab))
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(index)
+                                    }
+                                }
                             },
                             shapes = shapes,
                             modifier = Modifier.weight(1f)
@@ -264,102 +301,152 @@ fun LibraryScreen(
                         .fillMaxSize()
                         .nestedScroll(scrollBehavior.nestedScrollConnection)
                 ) {
-                when {
-                    uiState.selectedCollection != null -> {
+                    if (uiState.selectedCollection != null) {
                         GameListContent(
                             games = uiState.collectionGames,
                             isLoading = uiState.isLoading,
                             emptyMessage = "No games in this collection yet.",
                             onGameClick = { g -> onGameClick(g.url, g.id, g.title, g.coverUrl) }
                         )
-                    }
-                    uiState.selectedTab == LibraryTab.INSTALLED -> {
-                        InstalledGamesList(
-                            games = uiState.installedGames,
-                            updateGameIds = uiState.updateGameIds,
-                            selectedPackageNames = uiState.selectedPackageNames,
-                            onGameClick = { g -> onGameClick(g.gameUrl, g.gameId, g.title, g.coverUrl) },
-                            onToggleSelect = { pkg -> viewModel.onEvent(LibraryUiEvent.ToggleSelectPackage(pkg)) },
-                            onLaunchPackage = onLaunchPackage
-                        )
-                    }
-                    !uiState.isAuthenticated -> {
-                        SignInPrompt(onNavigateToAuth = onNavigateToAuth)
-                    }
-                    uiState.selectedTab == LibraryTab.OWNED -> {
-                        GameListContent(
-                            games = uiState.ownedGames.map { it.game },
-                            isLoading = uiState.isLoading,
-                            emptyMessage = "No owned games.",
-                            onGameClick = { g -> onGameClick(g.url, g.id, g.title, g.coverUrl) }
-                        )
-                    }
-                    uiState.selectedTab == LibraryTab.COLLECTIONS -> {
-                        if (uiState.isLoading && uiState.collections.isEmpty()) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                ContainedLoadingIndicator()
+                    } else {
+                        val defaultViewConfig = LocalViewConfiguration.current
+                        val pagerViewConfig = remember(defaultViewConfig) {
+                            object : ViewConfiguration by defaultViewConfig {
+                                override val touchSlop: Float
+                                    get() = defaultViewConfig.touchSlop * 2.8f
                             }
-                        } else if (uiState.errorMessage != null && uiState.collections.isEmpty()) {
-                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Text(
-                                        text = uiState.errorMessage ?: "Could not load collections.",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                    FilledTonalButton(
-                                        onClick = { viewModel.onEvent(LibraryUiEvent.Refresh) }
-                                    ) {
-                                        Text("Retry")
-                                    }
-                                }
-                            }
-                        } else if (uiState.collections.isEmpty()) {
-                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "No collections yet.",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        } else {
-                            LazyColumn(
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        }
+                        CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
+                            HorizontalPager(
+                                state = pagerState,
+                                userScrollEnabled = !uiState.isSelectionMode,
+                                beyondViewportPageCount = 0,
+                                flingBehavior = PagerDefaults.flingBehavior(
+                                    state = pagerState,
+                                    snapPositionalThreshold = 0.55f
+                                ),
                                 modifier = Modifier.fillMaxSize()
-                            ) {
-                                items(uiState.collections, key = { it.id }) { collection ->
-                                    Card(
-                                        onClick = { viewModel.onEvent(LibraryUiEvent.OpenCollection(collection)) },
-                                        shape = RoundedCornerShape(24.dp),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(18.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.CollectionsBookmark,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
+                            ) { pageIndex ->
+                                CompositionLocalProvider(LocalViewConfiguration provides defaultViewConfig) {
+                                    when (tabs[pageIndex]) {
+                                        LibraryTab.INSTALLED -> {
+                                            InstalledGamesList(
+                                                games = uiState.installedGames,
+                                                updateGameIds = uiState.updateGameIds,
+                                                selectedPackageNames = uiState.selectedPackageNames,
+                                                listState = installedListState,
+                                                onGameClick = { g ->
+                                                    onGameClick(g.gameUrl, g.gameId, g.title, g.coverUrl)
+                                                },
+                                                onToggleSelect = { pkg ->
+                                                    viewModel.onEvent(LibraryUiEvent.ToggleSelectPackage(pkg))
+                                                },
+                                                onLaunchPackage = onLaunchPackage
                                             )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = collection.title,
-                                                    style = MaterialTheme.typography.titleMedium
+                                        }
+                                        LibraryTab.OWNED -> {
+                                            if (!uiState.isAuthenticated) {
+                                                SignInPrompt(onNavigateToAuth = onNavigateToAuth)
+                                            } else {
+                                                GameListContent(
+                                                    games = uiState.ownedGames.map { it.game },
+                                                    isLoading = uiState.isLoading,
+                                                    emptyMessage = "No owned games.",
+                                                    listState = ownedListState,
+                                                    onGameClick = { g ->
+                                                        onGameClick(g.url, g.id, g.title, g.coverUrl)
+                                                    }
                                                 )
-                                                Text(
-                                                    text = "${collection.gamesCount} games",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                            }
+                                        }
+                                        LibraryTab.COLLECTIONS -> {
+                                            if (!uiState.isAuthenticated) {
+                                                SignInPrompt(onNavigateToAuth = onNavigateToAuth)
+                                            } else if (uiState.isLoading && uiState.collections.isEmpty()) {
+                                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                    ContainedLoadingIndicator()
+                                                }
+                                            } else if (uiState.errorMessage != null && uiState.collections.isEmpty()) {
+                                                Box(
+                                                    Modifier
+                                                        .fillMaxSize()
+                                                        .padding(24.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = uiState.errorMessage ?: "Could not load collections.",
+                                                            style = MaterialTheme.typography.bodyLarge,
+                                                            color = MaterialTheme.colorScheme.error
+                                                        )
+                                                        FilledTonalButton(
+                                                            onClick = { viewModel.onEvent(LibraryUiEvent.Refresh) }
+                                                        ) {
+                                                            Text("Retry")
+                                                        }
+                                                    }
+                                                }
+                                            } else if (uiState.collections.isEmpty()) {
+                                                Box(
+                                                    Modifier
+                                                        .fillMaxSize()
+                                                        .padding(24.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "No collections yet.",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            } else {
+                                                LazyColumn(
+                                                    state = collectionsListState,
+                                                    contentPadding = PaddingValues(16.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                                    modifier = Modifier.fillMaxSize()
+                                                ) {
+                                                    items(uiState.collections, key = { it.id }) { collection ->
+                                                        Card(
+                                                            onClick = {
+                                                                viewModel.onEvent(
+                                                                    LibraryUiEvent.OpenCollection(collection)
+                                                                )
+                                                            },
+                                                            shape = RoundedCornerShape(24.dp),
+                                                            colors = CardDefaults.cardColors(
+                                                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                                            ),
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(18.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.CollectionsBookmark,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.primary
+                                                                )
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Text(
+                                                                        text = collection.title,
+                                                                        style = MaterialTheme.typography.titleMedium
+                                                                    )
+                                                                    Text(
+                                                                        text = "${collection.gamesCount} games",
+                                                                        style = MaterialTheme.typography.bodySmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -367,7 +454,6 @@ fun LibraryScreen(
                             }
                         }
                     }
-                }
                 }
             }
         }
@@ -401,6 +487,7 @@ private fun GameListContent(
     games: List<GameSummary>,
     isLoading: Boolean,
     emptyMessage: String,
+    listState: LazyListState = rememberLazyListState(),
     onGameClick: (GameSummary) -> Unit
 ) {
     when {
@@ -420,6 +507,7 @@ private fun GameListContent(
         }
         else -> {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
@@ -475,6 +563,7 @@ private fun InstalledGamesList(
     games: List<InstalledGameItem>,
     updateGameIds: Set<Long>,
     selectedPackageNames: Set<String>,
+    listState: LazyListState = rememberLazyListState(),
     onGameClick: (InstalledGameItem) -> Unit,
     onToggleSelect: (String) -> Unit,
     onLaunchPackage: (String) -> Unit
@@ -494,6 +583,7 @@ private fun InstalledGamesList(
     val haptics = LocalHapticFeedback.current
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
