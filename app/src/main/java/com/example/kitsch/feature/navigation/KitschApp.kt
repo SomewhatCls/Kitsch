@@ -38,6 +38,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -46,6 +49,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.example.kitsch.core.designsystem.animateColorSchemeAsState
 import com.example.kitsch.core.designsystem.withGamePageTheme
+import com.example.kitsch.core.network.CustomTabsLauncher
 import com.example.kitsch.data.settings.AppThemeMode
 import com.example.kitsch.domain.model.GamePageTheme
 import com.example.kitsch.feature.auth.AuthScreen
@@ -64,6 +68,11 @@ fun KitschApp(
     val view = LocalView.current
     val systemDark = isSystemInDarkTheme()
     val preferences by themeViewModel.preferences.collectAsStateWithLifecycle()
+    val appUpdateState by themeViewModel.appUpdateState.collectAsStateWithLifecycle()
+    val showUpdateDialog by themeViewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var canInstallUnknownApps by remember { mutableStateOf(themeViewModel.canRequestPackageInstalls()) }
+
     val enableGamePageRecoloring = preferences.enableGamePageRecoloring
     val baseDark = when (preferences.themeMode) {
         AppThemeMode.SYSTEM -> systemDark
@@ -75,6 +84,22 @@ fun KitschApp(
     var pendingBrowseTag by remember { mutableStateOf<String?>(null) }
     var pendingBrowseReset by remember { mutableStateOf(false) }
     val gamePageThemes = remember { mutableStateMapOf<String, GamePageTheme?>() }
+
+    LaunchedEffect(Unit) {
+        themeViewModel.checkForAppUpdatesOnStartup()
+    }
+
+    DisposableEffect(lifecycleOwner, showUpdateDialog) {
+        if (!showUpdateDialog) return@DisposableEffect onDispose {}
+        canInstallUnknownApps = themeViewModel.canRequestPackageInstalls()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canInstallUnknownApps = themeViewModel.canRequestPackageInstalls()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(openDownloadsSignal) {
         if (openDownloadsSignal > 0) {
@@ -304,6 +329,21 @@ fun KitschApp(
                         )
                     }
                 }
+            )
+        }
+
+        if (showUpdateDialog) {
+            AppUpdateDialog(
+                state = appUpdateState,
+                currentVersion = themeViewModel.currentAppVersion,
+                canInstallUnknownApps = canInstallUnknownApps,
+                onDownloadUpdate = { release -> themeViewModel.downloadAndInstallUpdate(release) },
+                onInstallUpdate = { themeViewModel.installPendingUpdate() },
+                onCancelDownload = { themeViewModel.cancelUpdateDownload() },
+                onRequestUnknownSources = openUnknownSourcesSettings,
+                onOpenReleasePage = { url -> CustomTabsLauncher.launch(context, url) },
+                onSkipVersion = { themeViewModel.skipCurrentUpdate() },
+                onDismiss = { themeViewModel.dismissUpdateDialog() }
             )
         }
     }

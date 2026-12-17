@@ -39,6 +39,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "ITCH_OAUTH_CLIENT_ID", "\"$itchOAuthClientId\"")
         buildConfigField("String", "ITCH_OAUTH_REDIRECT_URI", "\"kitsch://oauth/callback\"")
+        buildConfigField("String", "GITHUB_REPO", "\"SomewhatCls/Kitsch\"")
     }
 
     buildTypes {

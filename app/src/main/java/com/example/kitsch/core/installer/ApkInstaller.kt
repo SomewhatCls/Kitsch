@@ -134,4 +134,69 @@ class ApkInstaller @Inject constructor(
             }
         }
     }
+
+    suspend fun installSelfUpdateApk(apkFilePath: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!canRequestPackageInstalls()) {
+                error("Permission to install unknown apps is required.")
+            }
+            val apkFile = File(apkFilePath)
+            if (!apkFile.exists() || apkFile.length() <= 0L) {
+                error("Downloaded update APK not found.")
+            }
+
+            val metadata = extractArchiveMetadata(apkFile)
+                ?: error("Downloaded file is not a valid Android package.")
+            if (metadata.packageName != context.packageName) {
+                error("Update package (${metadata.packageName}) does not match Kitsch.")
+            }
+
+            val packageInstaller = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(context.packageName)
+                setSize(apkFile.length())
+            }
+            val sessionId = packageInstaller.createSession(params)
+            val session = packageInstaller.openSession(sessionId)
+
+            try {
+                apkFile.inputStream().use { input ->
+                    session.openWrite("kitsch_self_update_$sessionId.apk", 0, apkFile.length()).use { output ->
+                        val buffer = ByteArray(256 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                        }
+                        session.fsync(output)
+                    }
+                }
+
+                val receiverIntent = Intent(context, InstallResultReceiver::class.java).apply {
+                    action = InstallResultReceiver.ACTION_INSTALL_RESULT
+                    putExtra(InstallResultReceiver.EXTRA_IS_SELF_UPDATE, true)
+                    putExtra(InstallResultReceiver.EXTRA_GAME_ID, InstallResultReceiver.SELF_UPDATE_GAME_ID)
+                    putExtra(InstallResultReceiver.EXTRA_APK_PATH, apkFilePath)
+                    putExtra(InstallResultReceiver.EXTRA_PACKAGE_NAME, metadata.packageName)
+                    putExtra(InstallResultReceiver.EXTRA_VERSION_NAME, metadata.versionName)
+                }
+
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    receiverIntent,
+                    flags
+                )
+                session.commit(pendingIntent.intentSender)
+            } catch (e: Exception) {
+                session.abandon()
+                throw e
+            } finally {
+                session.close()
+            }
+        }
+    }
 }

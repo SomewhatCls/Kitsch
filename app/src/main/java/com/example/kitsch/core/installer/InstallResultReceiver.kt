@@ -35,6 +35,7 @@ class InstallResultReceiver : BroadcastReceiver() {
         if (intent.action != ACTION_INSTALL_RESULT) return
 
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val isSelfUpdate = intent.getBooleanExtra(EXTRA_IS_SELF_UPDATE, false)
         val gameId = intent.getLongExtra(EXTRA_GAME_ID, 0L)
 
         when (status) {
@@ -76,36 +77,43 @@ class InstallResultReceiver : BroadcastReceiver() {
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        if (packageName.isNotBlank()) {
-                            installedGameDao.upsert(
-                                InstalledGameEntity(
-                                    gameId = gameId,
-                                    gameUrl = gameUrl,
-                                    title = title,
-                                    coverUrl = coverUrl,
-                                    packageName = packageName,
-                                    uploadId = uploadId,
-                                    buildId = buildId,
-                                    channelName = channelName,
-                                    installedVersion = versionName,
-                                    installedAtMillis = System.currentTimeMillis()
-                                )
-                            )
-                        }
-                        val shouldDeleteApk = runCatching {
-                            userPreferencesStore.currentPreferences().deleteApkAfterInstall
-                        }.getOrDefault(true)
-                        if (!apkPath.isNullOrBlank()) {
-                            if (shouldDeleteApk) {
+                        if (isSelfUpdate) {
+                            if (!apkPath.isNullOrBlank()) {
                                 runCatching { File(apkPath).delete() }
                             }
-                            downloadTaskDao.markInstalledByApkPath(
-                                apkFilePath = apkPath,
-                                apkFilePathAfter = if (shouldDeleteApk) null else apkPath,
-                                updatedAtMillis = System.currentTimeMillis()
-                            )
+                            installEventBus.emit(InstallOutcome.Success(gameId = SELF_UPDATE_GAME_ID, packageName = packageName))
+                        } else {
+                            if (packageName.isNotBlank()) {
+                                installedGameDao.upsert(
+                                    InstalledGameEntity(
+                                        gameId = gameId,
+                                        gameUrl = gameUrl,
+                                        title = title,
+                                        coverUrl = coverUrl,
+                                        packageName = packageName,
+                                        uploadId = uploadId,
+                                        buildId = buildId,
+                                        channelName = channelName,
+                                        installedVersion = versionName,
+                                        installedAtMillis = System.currentTimeMillis()
+                                    )
+                                )
+                            }
+                            val shouldDeleteApk = runCatching {
+                                userPreferencesStore.currentPreferences().deleteApkAfterInstall
+                            }.getOrDefault(true)
+                            if (!apkPath.isNullOrBlank()) {
+                                if (shouldDeleteApk) {
+                                    runCatching { File(apkPath).delete() }
+                                }
+                                downloadTaskDao.markInstalledByApkPath(
+                                    apkFilePath = apkPath,
+                                    apkFilePathAfter = if (shouldDeleteApk) null else apkPath,
+                                    updatedAtMillis = System.currentTimeMillis()
+                                )
+                            }
+                            installEventBus.emit(InstallOutcome.Success(gameId = gameId, packageName = packageName))
                         }
-                        installEventBus.emit(InstallOutcome.Success(gameId = gameId, packageName = packageName))
                     } finally {
                         pendingResult.finish()
                     }
@@ -122,6 +130,8 @@ class InstallResultReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_INSTALL_RESULT = "de.nextinternet.kitsch.ACTION_INSTALL_RESULT"
+        const val SELF_UPDATE_GAME_ID = -1L
+        const val EXTRA_IS_SELF_UPDATE = "extra_is_self_update"
         const val EXTRA_GAME_ID = "extra_game_id"
         const val EXTRA_GAME_URL = "extra_game_url"
         const val EXTRA_TITLE = "extra_title"

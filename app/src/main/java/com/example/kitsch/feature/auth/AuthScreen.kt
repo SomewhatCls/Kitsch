@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.NoAdultContent
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
@@ -83,6 +84,8 @@ import coil3.compose.AsyncImage
 import com.example.kitsch.core.designsystem.SmoothCollapsingTopAppBar
 import com.example.kitsch.core.network.CustomTabsLauncher
 import com.example.kitsch.data.settings.AppThemeMode
+import com.example.kitsch.data.update.AppUpdateState
+import com.example.kitsch.feature.navigation.formatMb
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -650,6 +653,112 @@ fun AuthScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // App Updates Card
+            Text(
+                text = "App",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+            )
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val updateState = uiState.appUpdateState
+                    val versionPrefix = "v${uiState.appVersionName}"
+                    val updateSubtitle = when (updateState) {
+                        AppUpdateState.Idle -> "$versionPrefix · Check GitHub releases"
+                        AppUpdateState.Checking -> "Checking for updates…"
+                        is AppUpdateState.UpToDate -> "$versionPrefix · Up to date"
+                        is AppUpdateState.UpdateAvailable -> "Update available: ${updateState.release.versionTag}"
+                        is AppUpdateState.Downloading -> {
+                            if (updateState.totalBytes > 0L) {
+                                "Downloading ${formatMb(updateState.downloadedBytes)} / ${formatMb(updateState.totalBytes)}"
+                            } else {
+                                "Downloading ${formatMb(updateState.downloadedBytes)}"
+                            }
+                        }
+                        is AppUpdateState.ReadyToInstall -> "Ready to install ${updateState.release.versionTag}"
+                        is AppUpdateState.Installing -> "Installing ${updateState.release.versionTag}…"
+                        is AppUpdateState.Error -> "$versionPrefix · ${updateState.message}"
+                    }
+                    val hasActiveUpdate = updateState is AppUpdateState.UpdateAvailable ||
+                        updateState is AppUpdateState.Downloading ||
+                        updateState is AppUpdateState.ReadyToInstall ||
+                        updateState is AppUpdateState.Installing
+                    val subtitleColor = when (updateState) {
+                        is AppUpdateState.UpdateAvailable,
+                        is AppUpdateState.ReadyToInstall -> MaterialTheme.colorScheme.primary
+                        is AppUpdateState.Error -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = updateState !is AppUpdateState.Checking) {
+                                if (hasActiveUpdate) {
+                                    viewModel.onEvent(AuthUiEvent.OpenAppUpdateDialog)
+                                } else {
+                                    viewModel.onEvent(AuthUiEvent.CheckForAppUpdates)
+                                }
+                            }
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "App updates",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = updateSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = subtitleColor
+                            )
+                        }
+                        when (updateState) {
+                            AppUpdateState.Checking -> {
+                                LoadingIndicator(modifier = Modifier.size(24.dp))
+                            }
+                            is AppUpdateState.UpdateAvailable,
+                            is AppUpdateState.ReadyToInstall -> {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            else -> Unit
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                    SettingsSwitchRow(
+                        icon = Icons.Default.Refresh,
+                        title = "Auto-check for updates",
+                        subtitle = "Check GitHub releases on startup",
+                        checked = prefs.checkForAppUpdatesOnStartup,
+                        onCheckedChange = {
+                            viewModel.onEvent(AuthUiEvent.SetCheckForAppUpdatesOnStartup(it))
+                        }
+                    )
                 }
             }
 

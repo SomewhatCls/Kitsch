@@ -12,6 +12,8 @@ import com.example.kitsch.data.repository.LibraryBackupManager
 import com.example.kitsch.data.settings.AppThemeMode
 import com.example.kitsch.data.settings.UserPreferences
 import com.example.kitsch.data.settings.UserPreferencesStore
+import com.example.kitsch.data.update.AppUpdateRepository
+import com.example.kitsch.data.update.AppUpdateState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +35,8 @@ data class AuthUiState(
     val user: ItchUserDto? = null,
     val preferences: UserPreferences = UserPreferences(),
     val canInstallUnknownApps: Boolean = false,
+    val appVersionName: String = "",
+    val appUpdateState: AppUpdateState = AppUpdateState.Idle,
     val errorMessage: String? = null,
     val snackbarMessage: String? = null
 )
@@ -51,6 +55,9 @@ sealed interface AuthUiEvent {
     data class SetAllowNsfwContent(val enabled: Boolean) : AuthUiEvent
     data class SetDownloadOnWifiOnly(val enabled: Boolean) : AuthUiEvent
     data class SetDeleteApkAfterInstall(val enabled: Boolean) : AuthUiEvent
+    data class SetCheckForAppUpdatesOnStartup(val enabled: Boolean) : AuthUiEvent
+    data object CheckForAppUpdates : AuthUiEvent
+    data object OpenAppUpdateDialog : AuthUiEvent
     data object ClearCache : AuthUiEvent
     data class ExportLibrary(val uri: Uri) : AuthUiEvent
     data class ImportLibrary(val uri: Uri) : AuthUiEvent
@@ -63,11 +70,16 @@ class AuthViewModel @Inject constructor(
     private val userPreferencesStore: UserPreferencesStore,
     private val gameDetailDao: GameDetailDao,
     private val apkInstaller: ApkInstaller,
-    private val libraryBackupManager: LibraryBackupManager
+    private val libraryBackupManager: LibraryBackupManager,
+    private val appUpdateRepository: AppUpdateRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        AuthUiState(canInstallUnknownApps = apkInstaller.canRequestPackageInstalls())
+        AuthUiState(
+            canInstallUnknownApps = apkInstaller.canRequestPackageInstalls(),
+            appVersionName = appUpdateRepository.currentVersionName(),
+            appUpdateState = appUpdateRepository.state.value
+        )
     )
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
@@ -75,6 +87,11 @@ class AuthViewModel @Inject constructor(
     val launchAuthUrl: SharedFlow<String> = _launchAuthUrl.asSharedFlow()
 
     init {
+        viewModelScope.launch {
+            appUpdateRepository.state.collect { updateState ->
+                _uiState.update { it.copy(appUpdateState = updateState) }
+            }
+        }
         viewModelScope.launch {
             combine(
                 authRepository.tokensFlow,
@@ -146,6 +163,17 @@ class AuthViewModel @Inject constructor(
                 viewModelScope.launch {
                     userPreferencesStore.setDeleteApkAfterInstall(event.enabled)
                 }
+            }
+            is AuthUiEvent.SetCheckForAppUpdatesOnStartup -> {
+                viewModelScope.launch {
+                    userPreferencesStore.setCheckForAppUpdatesOnStartup(event.enabled)
+                }
+            }
+            AuthUiEvent.CheckForAppUpdates -> {
+                appUpdateRepository.checkForUpdatesManually()
+            }
+            AuthUiEvent.OpenAppUpdateDialog -> {
+                appUpdateRepository.openUpdateDialog()
             }
             AuthUiEvent.ClearCache -> {
                 viewModelScope.launch {

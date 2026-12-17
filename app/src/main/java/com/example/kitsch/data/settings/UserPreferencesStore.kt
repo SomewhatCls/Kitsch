@@ -36,7 +36,9 @@ data class UserPreferences(
     val useDynamicColor: Boolean = true,
     val allowNsfwContent: Boolean = false,
     val downloadOnWifiOnly: Boolean = false,
-    val deleteApkAfterInstall: Boolean = true
+    val deleteApkAfterInstall: Boolean = true,
+    val checkForAppUpdatesOnStartup: Boolean = true,
+    val skippedAppUpdateVersion: String? = null
 )
 
 private class UserPreferencesSerializer(
@@ -102,5 +104,13 @@ class UserPreferencesStore @Inject constructor(
 
     suspend fun setDeleteApkAfterInstall(enabled: Boolean) {
         dataStore.updateData { it.copy(deleteApkAfterInstall = enabled) }
+    }
+
+    suspend fun setCheckForAppUpdatesOnStartup(enabled: Boolean) {
+        dataStore.updateData { it.copy(checkForAppUpdatesOnStartup = enabled) }
+    }
+
+    suspend fun setSkippedAppUpdateVersion(version: String?) {
+        dataStore.updateData { it.copy(skippedAppUpdateVersion = version) }
     }
 }
