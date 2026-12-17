@@ -27,7 +27,8 @@ class CatalogRepository @Inject constructor(
         sort: BrowseSort,
         tagSlugs: List<String> = emptyList(),
         page: Int = 1,
-        allowNsfw: Boolean = false
+        allowNsfw: Boolean = false,
+        hideAiGames: Boolean = false
     ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
         runCatching {
             val normalizedTags = if (allowNsfw) {
@@ -42,7 +43,8 @@ class CatalogRepository @Inject constructor(
                     sort = sort,
                     tagSlugs = normalizedTags,
                     page = page,
-                    nsfwOnly = explicitNsfwTag
+                    nsfwOnly = explicitNsfwTag,
+                    excludeAi = hideAiGames
                 )
                 fetchAndParseRss(url)
             } else {
@@ -53,7 +55,8 @@ class CatalogRepository @Inject constructor(
                             sort = sort,
                             tagSlugs = normalizedTags,
                             page = page,
-                            nsfwOnly = false
+                            nsfwOnly = false,
+                            excludeAi = hideAiGames
                         )
                         fetchAndParseRss(url)
                     }
@@ -63,7 +66,8 @@ class CatalogRepository @Inject constructor(
                                 sort = sort,
                                 tagSlugs = normalizedTags,
                                 page = page,
-                                nsfwOnly = true
+                                nsfwOnly = true,
+                                excludeAi = hideAiGames
                             )
                             fetchAndParseRss(url)
                         }.getOrDefault(emptyList())
@@ -111,71 +115,132 @@ class CatalogRepository @Inject constructor(
     suspend fun searchAndroidGames(
         query: String,
         page: Int = 1,
-        allowNsfw: Boolean = false
+        allowNsfw: Boolean = false,
+        hideAiGames: Boolean = false
     ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
-            if (tokenStore.currentTokens.value.isAuthenticated) {
-                val apiResult = runCatching {
-                    val response = apiService.searchGames(query = trimmed, page = page)
-                    response.games
-                        .asSequence()
-                        .filter { it.pAndroid }
-                        .map { dto ->
-                            val isFree = dto.minPrice <= 0
-                            val priceLabel = if (isFree) "Free" else "$${"%.2f".format(dto.minPrice / 100.0)}"
-                            GameSummary(
-                                id = dto.id,
-                                title = rssCatalogParser.sanitizeTitle(dto.title),
-                                author = dto.user?.displayName?.takeIf { it.isNotBlank() }
-                                    ?: dto.user?.username.orEmpty(),
-                                url = dto.url,
-                                coverUrl = dto.coverUrl,
-                                shortText = dto.shortText,
-                                priceLabel = priceLabel,
-                                isFree = isFree,
-                                isAndroid = dto.pAndroid
-                            )
+            val isAuthed = tokenStore.currentTokens.value.isAuthenticated
+
+            // itch.io's HTML search supports server-side Android filtering via facets=p.android
+            // (and &nsfw=1 for NSFW-tagged Android games, &exclude=ai to filter AI-generated games).
+            // Page > 1 repeats page 1 on HTML search.
+            if (page == 1) {
+                coroutineScope {
+                    val sfwHtmlDeferred = async {
+                        fetchHtmlAndroidSearch(
+                            query = trimmed,
+                            allowNsfw = allowNsfw,
+                            nsfwOnly = false,
+                            excludeAi = hideAiGames
+                        )
+                    }
+                    val nsfwHtmlDeferred = if (allowNsfw) {
+                        async {
+                            runCatching {
+                                fetchHtmlAndroidSearch(
+                                    query = trimmed,
+                                    allowNsfw = true,
+                                    nsfwOnly = true,
+                                    excludeAi = hideAiGames
+                                )
+                            }.getOrDefault(emptyList())
                         }
-                        .toList()
-                }.getOrNull()
+                    } else {
+                        null
+                    }
+                    // When hideAiGames is enabled, rely on HTML search with &exclude=ai since the
+                    // authenticated search API doesn't expose an AI exclusion flag.
+                    val apiDeferred = if (isAuthed && !hideAiGames) {
+                        async {
+                            runCatching {
+                                fetchApiAndroidSearch(query = trimmed, page = 1)
+                            }.getOrDefault(emptyList())
+                        }
+                    } else {
+                        null
+                    }
 
-                if (!apiResult.isNullOrEmpty()) {
-                    return@runCatching apiResult
+                    val pools = buildList {
+                        add(sfwHtmlDeferred.await())
+                        nsfwHtmlDeferred?.await()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+                        apiDeferred?.await()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+                    }
+                    SearchRelevanceRanker.rank(query = trimmed, candidatePools = pools)
                 }
-            }
-
-            // Public itch.io HTML search selecting [data-game_id]
-            // (never relies on attribute ordering between page 1 and pages 2+)
-            val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
-            val searchUrl = if (page > 1) {
-                "https://itch.io/search?q=$encodedQuery&type=games&page=$page"
+            } else if (isAuthed && !hideAiGames) {
+                val apiResults = runCatching {
+                    fetchApiAndroidSearch(query = trimmed, page = page)
+                }.getOrDefault(emptyList())
+                SearchRelevanceRanker.rank(query = trimmed, candidatePools = listOf(apiResults))
             } else {
-                "https://itch.io/search?q=$encodedQuery&type=games"
-            }
-            val request = Request.Builder()
-                .url(searchUrl)
-                .header("Accept", "text/html,application/xhtml+xml")
-                .build()
-            okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("Search failed (HTTP ${response.code})")
-                }
-                val html = response.body.string()
-                val allCards = parseHtmlSearchCards(html = html, allowNsfw = allowNsfw)
-                val androidCards = allCards.filter { it.isAndroid }
-                androidCards.ifEmpty { allCards }
+                emptyList()
             }
         }
     }
 
+    private fun fetchHtmlAndroidSearch(
+        query: String,
+        allowNsfw: Boolean,
+        nsfwOnly: Boolean,
+        excludeAi: Boolean
+    ): List<GameSummary> {
+        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val nsfwParam = if (nsfwOnly) "&nsfw=1" else ""
+        val aiParam = if (excludeAi) "&exclude=ai" else ""
+        val searchUrl = "https://itch.io/search?q=$encodedQuery&type=games&facets=p.android$nsfwParam$aiParam"
+        val request = Request.Builder()
+            .url(searchUrl)
+            .header("Accept", "text/html,application/xhtml+xml")
+            .build()
+        return okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("Search failed (HTTP ${response.code})")
+            }
+            val html = response.body.string()
+            parseHtmlSearchCards(html = html, allowNsfw = allowNsfw, assumeAndroid = true)
+        }
+    }
+
+    private suspend fun fetchApiAndroidSearch(
+        query: String,
+        page: Int
+    ): List<GameSummary> {
+        val response = apiService.searchGames(query = query, page = page)
+        return response.games
+            .asSequence()
+            .filter { it.pAndroid }
+            .map { dto ->
+                val isFree = dto.minPrice <= 0
+                val priceLabel = if (isFree) "Free" else "$${"%.2f".format(dto.minPrice / 100.0)}"
+                GameSummary(
+                    id = dto.id,
+                    title = rssCatalogParser.sanitizeTitle(dto.title),
+                    author = dto.user?.displayName?.takeIf { it.isNotBlank() }
+                        ?: dto.user?.username.orEmpty(),
+                    url = dto.url,
+                    coverUrl = dto.coverUrl,
+                    shortText = dto.shortText,
+                    priceLabel = priceLabel,
+                    isFree = isFree,
+                    isAndroid = dto.pAndroid
+                )
+            }
+            .toList()
+    }
+
     internal fun parseHtmlSearchCards(
         html: String,
-        allowNsfw: Boolean = false
+        allowNsfw: Boolean = false,
+        assumeAndroid: Boolean = false
     ): List<GameSummary> {
         val doc = Jsoup.parse(html)
-        return doc.select("[data-game_id]").mapNotNull { card ->
+        val elements = doc.select(".game_cell[data-game_id]").ifEmpty {
+            doc.select("[data-game_id]")
+        }
+        val seenUrls = HashSet<String>()
+        return elements.mapNotNull { card ->
             if (!allowNsfw) {
                 val isNsfwCard = card.hasClass("nsfw") ||
                     card.selectFirst(".nsfw_flag, .adult_flag, .gif_overlay_nsfw") != null ||
@@ -186,7 +251,7 @@ class CatalogRepository @Inject constructor(
             val titleLink = card.selectFirst(".game_title a, a.title") ?: return@mapNotNull null
             val title = rssCatalogParser.sanitizeTitle(titleLink.text())
             val url = titleLink.attr("href").trim()
-            if (title.isBlank() || url.isBlank()) return@mapNotNull null
+            if (title.isBlank() || url.isBlank() || !seenUrls.add(url)) return@mapNotNull null
 
             val author = card.selectFirst(".game_author a")?.text()?.trim().orEmpty()
             val shortText = card.selectFirst(".game_text")?.text()?.trim()
@@ -196,7 +261,7 @@ class CatalogRepository @Inject constructor(
             val priceText = card.selectFirst(".price_value")?.text()?.trim().orEmpty()
             val isFree = priceText.isBlank() || priceText.equals("Free", ignoreCase = true)
             val isOnSale = card.selectFirst(".sale_tag") != null
-            val isAndroid = card.selectFirst(".icon-android, [title*=Android]") != null
+            val isAndroid = assumeAndroid || card.selectFirst(".icon-android, [title*=Android]") != null
 
             GameSummary(
                 id = gameId,
