@@ -100,11 +100,16 @@ class UploadResolver @Inject constructor() {
         // 3. Installed on device (check if update is available)
         if (installed != null && installed.isPresentOnDevice) {
             val remoteBuildId = preferredUpload?.buildId
-            if (preferredUpload != null &&
+            val hasNewerBuild = preferredUpload != null &&
                 remoteBuildId != null &&
                 installed.buildId != null &&
                 remoteBuildId > installed.buildId
-            ) {
+            val hasNewerUpload = preferredUpload != null &&
+                (remoteBuildId == null || installed.buildId == null) &&
+                installed.uploadId > 0L &&
+                preferredUpload.id != installed.uploadId
+
+            if (hasNewerBuild || hasNewerUpload) {
                 return InstallState.UpdateAvailable(
                     upload = preferredUpload,
                     downloadKeyId = downloadKeyId,

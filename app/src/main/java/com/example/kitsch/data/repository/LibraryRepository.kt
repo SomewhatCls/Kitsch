@@ -122,6 +122,29 @@ class LibraryRepository @Inject constructor(
             }
         }
 
+    suspend fun checkForGameUpdate(
+        installed: InstalledGameItem,
+        isAuthenticated: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (checkWharfUpdate(installed)) {
+            return@withContext true
+        }
+        if (!isAuthenticated || installed.gameId <= 0L) {
+            return@withContext false
+        }
+        val uploads = fetchAndroidUploads(
+            gameId = installed.gameId,
+            downloadKeyId = getCachedDownloadKeyId(installed.gameId)
+        ).getOrNull() ?: return@withContext false
+        val preferred = uploads.firstOrNull() ?: return@withContext false
+        val remoteBuildId = preferred.buildId
+        when {
+            remoteBuildId != null && installed.buildId != null -> remoteBuildId > installed.buildId
+            installed.uploadId > 0L -> preferred.id != installed.uploadId
+            else -> false
+        }
+    }
+
     suspend fun checkWharfUpdate(installed: InstalledGameItem): Boolean = withContext(Dispatchers.IO) {
         val channel = installed.channelName ?: return@withContext false
         val target = extractWharfTarget(installed.gameUrl) ?: return@withContext false

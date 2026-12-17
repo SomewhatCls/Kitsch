@@ -33,7 +33,8 @@ data class LibraryUiState(
     val collectionGames: List<GameSummary> = emptyList(),
     val installedGames: List<InstalledGameItem> = emptyList(),
     val updateGameIds: Set<Long> = emptySet(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val snackbarMessage: String? = null
 )
 
 sealed interface LibraryUiEvent {
@@ -42,6 +43,7 @@ sealed interface LibraryUiEvent {
     data class OpenCollection(val collection: CollectionSummary) : LibraryUiEvent
     data object CloseCollection : LibraryUiEvent
     data object CheckUpdates : LibraryUiEvent
+    data object ClearSnackbar : LibraryUiEvent
 }
 
 @HiltViewModel
@@ -99,6 +101,7 @@ class LibraryViewModel @Inject constructor(
                 _uiState.update { it.copy(selectedCollection = null, collectionGames = emptyList()) }
             }
             LibraryUiEvent.CheckUpdates -> checkForUpdates()
+            LibraryUiEvent.ClearSnackbar -> _uiState.update { it.copy(snackbarMessage = null) }
         }
     }
 
@@ -146,13 +149,26 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
             val installed = _uiState.value.installedGames
+            val isAuthed = _uiState.value.isAuthenticated
             val withUpdates = mutableSetOf<Long>()
             for (game in installed) {
-                if (libraryRepository.checkWharfUpdate(game)) {
+                if (libraryRepository.checkForGameUpdate(game, isAuthenticated = isAuthed)) {
                     withUpdates.add(game.gameId)
                 }
             }
-            _uiState.update { it.copy(isRefreshing = false, updateGameIds = withUpdates) }
+            val message = when {
+                installed.isEmpty() -> null
+                withUpdates.isEmpty() -> "All games are up to date"
+                withUpdates.size == 1 -> "1 update available"
+                else -> "${withUpdates.size} updates available"
+            }
+            _uiState.update {
+                it.copy(
+                    isRefreshing = false,
+                    updateGameIds = withUpdates,
+                    snackbarMessage = message
+                )
+            }
         }
     }
 }
