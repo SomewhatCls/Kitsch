@@ -87,6 +87,16 @@ interface DownloadTaskDao {
         updatedAtMillis: Long
     )
 
+    @Query(
+        "UPDATE download_tasks SET status = 'INSTALLED', apkFilePath = :apkFilePathAfter, " +
+            "updatedAtMillis = :updatedAtMillis WHERE apkFilePath = :apkFilePath"
+    )
+    suspend fun markInstalledByApkPath(
+        apkFilePath: String,
+        apkFilePathAfter: String?,
+        updatedAtMillis: Long
+    )
+
     @Query("DELETE FROM download_tasks WHERE workId = :workId")
     suspend fun deleteByWorkId(workId: String)
 }

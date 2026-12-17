@@ -254,6 +254,12 @@ private fun DownloadTaskCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            } else if (task.status == "INSTALLED") {
+                Text(
+                    text = "Installed",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             } else if (task.status == "COMPLETED" && apkExists) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

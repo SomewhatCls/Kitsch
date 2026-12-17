@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import com.example.kitsch.core.database.DownloadTaskDao
 import com.example.kitsch.core.database.InstalledGameDao
 import com.example.kitsch.core.database.InstalledGameEntity
 import com.example.kitsch.data.settings.UserPreferencesStore
@@ -20,6 +21,9 @@ class InstallResultReceiver : BroadcastReceiver() {
 
     @Inject
     lateinit var installedGameDao: InstalledGameDao
+
+    @Inject
+    lateinit var downloadTaskDao: DownloadTaskDao
 
     @Inject
     lateinit var installEventBus: InstallEventBus
@@ -91,8 +95,15 @@ class InstallResultReceiver : BroadcastReceiver() {
                         val shouldDeleteApk = runCatching {
                             userPreferencesStore.currentPreferences().deleteApkAfterInstall
                         }.getOrDefault(true)
-                        if (shouldDeleteApk && !apkPath.isNullOrBlank()) {
-                            runCatching { File(apkPath).delete() }
+                        if (!apkPath.isNullOrBlank()) {
+                            if (shouldDeleteApk) {
+                                runCatching { File(apkPath).delete() }
+                            }
+                            downloadTaskDao.markInstalledByApkPath(
+                                apkFilePath = apkPath,
+                                apkFilePathAfter = if (shouldDeleteApk) null else apkPath,
+                                updatedAtMillis = System.currentTimeMillis()
+                            )
                         }
                         installEventBus.emit(InstallOutcome.Success(gameId = gameId, packageName = packageName))
                     } finally {
