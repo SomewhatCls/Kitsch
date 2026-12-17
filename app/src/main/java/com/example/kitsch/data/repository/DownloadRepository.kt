@@ -5,6 +5,7 @@ import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.example.kitsch.core.database.DownloadTaskDao
@@ -46,6 +47,7 @@ class DownloadRepository @Inject constructor(
         val wifiOnly = userPreferencesStore.currentPreferences().downloadOnWifiOnly
         val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
         val request = OneTimeWorkRequestBuilder<ApkDownloadWorker>()
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(networkType)
@@ -87,6 +89,14 @@ class DownloadRepository @Inject constructor(
             )
         )
 
+        downloadNotificationManager.notifyProgress(
+            workId = workId,
+            title = title,
+            progress = -1,
+            downloadedBytes = 0L,
+            totalBytes = upload.sizeBytes
+        )
+
         workManager.enqueueUniqueWork(
             "download_game_$gameId",
             ExistingWorkPolicy.REPLACE,
@@ -112,6 +122,7 @@ class DownloadRepository @Inject constructor(
         val wifiOnly = userPreferencesStore.currentPreferences().downloadOnWifiOnly
         val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
         val request = OneTimeWorkRequestBuilder<ApkDownloadWorker>()
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(networkType)
@@ -153,6 +164,14 @@ class DownloadRepository @Inject constructor(
                 errorMessage = null,
                 updatedAtMillis = System.currentTimeMillis()
             )
+        )
+
+        downloadNotificationManager.notifyProgress(
+            workId = workId,
+            title = title,
+            progress = -1,
+            downloadedBytes = 0L,
+            totalBytes = expectedBytes.coerceAtLeast(0L)
         )
 
         workManager.enqueueUniqueWork(

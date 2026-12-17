@@ -70,8 +70,17 @@ class ApkDownloadWorker @AssistedInject constructor(
         // Promote to foreground once at start with a valid monochrome status-bar icon.
         // Progress updates below use NotificationManager.notify() instead of re-invoking
         // setForeground(), avoiding ForegroundServiceStartNotAllowedException if backgrounded.
-        runCatching {
+        val promoted = runCatching {
             setForeground(createForegroundInfo(workId = workId, title = title))
+        }.isSuccess
+        if (!promoted) {
+            downloadNotificationManager.notifyProgress(
+                workId = workId,
+                title = title,
+                progress = -1,
+                downloadedBytes = 0L,
+                totalBytes = 0L
+            )
         }
 
         try {
@@ -352,6 +361,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                 while (true) {
                     if (isStopped) {
                         targetFile.delete()
+                        downloadNotificationManager.cancelProgress(workId)
                         downloadTaskDao.updateResult(
                             workId = workId,
                             status = "CANCELLED",
