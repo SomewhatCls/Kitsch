@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
     private fun handleOAuthIntent(intent: Intent) {
         val data = intent.data ?: return
         if (data.scheme == "kitsch" && data.host == "oauth" && data.path == "/callback") {
+            intent.data = null
             lifecycleScope.launch {
                 authRepository.handleOAuthCallback(data)
             }

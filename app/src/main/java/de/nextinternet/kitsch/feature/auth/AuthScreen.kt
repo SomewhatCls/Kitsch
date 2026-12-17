@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,7 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -335,15 +337,18 @@ fun AuthScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        OutlinedTextField(
+                        OutlinedSecureTextField(
                             state = apiKeyState,
                             label = { Text("API Key") },
+                            textObfuscationMode = TextObfuscationMode.RevealLastTyped,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedButton(
                             onClick = {
-                                viewModel.onEvent(AuthUiEvent.SignInWithApiKey(apiKeyState.text.toString()))
+                                val key = apiKeyState.text.toString()
+                                apiKeyState.clearText()
+                                viewModel.onEvent(AuthUiEvent.SignInWithApiKey(key))
                             },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !uiState.isLoading && apiKeyState.text.isNotBlank()
