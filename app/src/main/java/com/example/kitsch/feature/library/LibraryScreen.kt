@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
@@ -55,14 +57,18 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -409,6 +415,7 @@ fun LibraryScreen(
                             games = uiState.collectionGames,
                             isLoading = uiState.isLoading,
                             emptyMessage = "No games in this collection yet.",
+                            expandedView = uiState.expandedLibraryView,
                             onGameClick = { g -> onGameClick(g.url, g.id, g.title, g.coverUrl) }
                         )
                     } else {
@@ -437,7 +444,9 @@ fun LibraryScreen(
                                                 games = uiState.installedGames,
                                                 availableUpdates = uiState.availableUpdates,
                                                 activeUpdateTasks = uiState.activeUpdateTasks,
+                                                checkingUpdateGameIds = uiState.checkingUpdateGameIds,
                                                 selectedPackageNames = uiState.selectedPackageNames,
+                                                expandedView = uiState.expandedLibraryView,
                                                 listState = installedListState,
                                                 onGameClick = { g ->
                                                     onGameClick(g.gameUrl, g.gameId, g.title, g.coverUrl)
@@ -446,8 +455,17 @@ fun LibraryScreen(
                                                     viewModel.onEvent(LibraryUiEvent.ToggleSelectPackage(pkg))
                                                 },
                                                 onLaunchPackage = onLaunchPackage,
+                                                onCheckGameUpdate = { g ->
+                                                    viewModel.onEvent(LibraryUiEvent.CheckGameUpdate(g))
+                                                },
                                                 onUpdateGame = { g ->
                                                     viewModel.onEvent(LibraryUiEvent.UpdateGame(g))
+                                                },
+                                                onDeleteGame = { g ->
+                                                    uninstallBatchSizes = mapOf(
+                                                        g.packageName to g.installedSizeBytes
+                                                    )
+                                                    uninstallQueue = listOf(g.packageName)
                                                 },
                                                 onInstallTask = { task ->
                                                     viewModel.onEvent(LibraryUiEvent.InstallUpdateTask(task))
@@ -462,6 +480,7 @@ fun LibraryScreen(
                                                     games = uiState.ownedGames.map { it.game },
                                                     isLoading = uiState.isLoading,
                                                     emptyMessage = "No owned games.",
+                                                    expandedView = uiState.expandedLibraryView,
                                                     listState = ownedListState,
                                                     onGameClick = { g ->
                                                         onGameClick(g.url, g.id, g.title, g.coverUrl)
@@ -622,6 +641,7 @@ private fun GameListContent(
     games: List<GameSummary>,
     isLoading: Boolean,
     emptyMessage: String,
+    expandedView: Boolean = false,
     listState: LazyListState = rememberLazyListState(),
     onGameClick: (GameSummary) -> Unit
 ) {
@@ -644,7 +664,7 @@ private fun GameListContent(
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (expandedView) 14.dp else 12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(games, key = { "${it.id}_${it.url}" }) { game ->
@@ -657,7 +677,7 @@ private fun GameListContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(if (expandedView) 16.dp else 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
@@ -665,22 +685,33 @@ private fun GameListContent(
                                 model = game.coverUrl,
                                 contentDescription = game.title,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(76.dp, 58.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                modifier = if (expandedView) {
+                                    Modifier
+                                        .size(104.dp, 80.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                } else {
+                                    Modifier
+                                        .size(76.dp, 58.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                }
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 Text(
                                     text = game.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
+                                    maxLines = if (expandedView) 2 else 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (game.author.isNotBlank()) {
                                     Text(
                                         text = game.author,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -698,12 +729,16 @@ private fun InstalledGamesList(
     games: List<InstalledGameItem>,
     availableUpdates: Map<Long, AvailableGameUpdate>,
     activeUpdateTasks: Map<Long, DownloadTaskEntity>,
+    checkingUpdateGameIds: Set<Long>,
     selectedPackageNames: Set<String>,
+    expandedView: Boolean,
     listState: LazyListState = rememberLazyListState(),
     onGameClick: (InstalledGameItem) -> Unit,
     onToggleSelect: (String) -> Unit,
     onLaunchPackage: (String) -> Unit,
+    onCheckGameUpdate: (InstalledGameItem) -> Unit,
     onUpdateGame: (InstalledGameItem) -> Unit,
+    onDeleteGame: (InstalledGameItem) -> Unit,
     onInstallTask: (DownloadTaskEntity) -> Unit
 ) {
     if (games.isEmpty()) {
@@ -723,11 +758,12 @@ private fun InstalledGamesList(
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (expandedView) 14.dp else 12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         items(games, key = { it.gameId }) { game ->
             val hasUpdate = game.gameId in availableUpdates
+            val isCheckingUpdate = game.gameId in checkingUpdateGameIds
             val activeTask = activeUpdateTasks[game.gameId]
             val isUpdating = activeTask != null && activeTask.status in setOf(
                 "QUEUED",
@@ -781,8 +817,8 @@ private fun InstalledGamesList(
                     )
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(if (expandedView) 16.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (expandedView) 12.dp else 10.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -792,19 +828,31 @@ private fun InstalledGamesList(
                             model = game.coverUrl,
                             contentDescription = game.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(76.dp, 58.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                            modifier = if (expandedView) {
+                                Modifier
+                                    .size(104.dp, 80.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                            } else {
+                                Modifier
+                                    .size(76.dp, 58.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                            }
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = game.title,
                                 style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
+                                maxLines = if (expandedView) 2 else 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val versionLabel = game.installedVersion?.let { "v$it" } ?: game.packageName
+                            val subtitleText = if (expandedView && game.installedSizeBytes > 0L) {
+                                "$versionLabel · ${formatStorageSize(game.installedSizeBytes)}"
+                            } else {
+                                versionLabel
+                            }
                             Text(
-                                text = game.installedVersion?.let { "v$it" } ?: game.packageName,
+                                text = subtitleText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -839,34 +887,36 @@ private fun InstalledGamesList(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 }
                             )
-                        } else if (isUpdating) {
-                            // Progress indicator shown below the row
-                        } else if (readyApkExists && activeTask != null) {
-                            Button(onClick = { onInstallTask(activeTask) }) {
-                                Icon(
-                                    Icons.Default.InstallMobile,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text("Install")
-                            }
-                        } else if (hasUpdate) {
-                            Button(onClick = { onUpdateGame(game) }) {
-                                Icon(
-                                    Icons.Default.SystemUpdate,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text("Update")
-                            }
-                        } else {
-                            FilledTonalButton(onClick = { onLaunchPackage(game.packageName) }) {
-                                Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text("Play")
+                        } else if (!expandedView) {
+                            if (isUpdating) {
+                                // Progress indicator shown below the row
+                            } else if (readyApkExists && activeTask != null) {
+                                Button(onClick = { onInstallTask(activeTask) }) {
+                                    Icon(
+                                        Icons.Default.InstallMobile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text("Install")
+                                }
+                            } else if (hasUpdate) {
+                                Button(onClick = { onUpdateGame(game) }) {
+                                    Icon(
+                                        Icons.Default.SystemUpdate,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text("Update")
+                                }
+                            } else {
+                                FilledTonalButton(onClick = { onLaunchPackage(game.packageName) }) {
+                                    Icon(
+                                        Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text("Play")
+                                }
                             }
                         }
                     }
@@ -902,6 +952,116 @@ private fun InstalledGamesList(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+
+                    if (expandedView && !isSelectionMode) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onLaunchPackage(game.packageName) },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Play", maxLines = 1)
+                            }
+
+                            when {
+                                readyApkExists && activeTask != null -> {
+                                    Button(
+                                        onClick = { onInstallTask(activeTask) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.InstallMobile,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Install",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                hasUpdate -> {
+                                    Button(
+                                        onClick = { onUpdateGame(game) },
+                                        enabled = !isUpdating,
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.SystemUpdate,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Update",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    OutlinedButton(
+                                        onClick = { onCheckGameUpdate(game) },
+                                        enabled = !isCheckingUpdate && !isUpdating,
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        if (isCheckingUpdate) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Checking...",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Check update",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            FilledTonalIconButton(
+                                onClick = { onDeleteGame(game) },
+                                enabled = !isUpdating,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Uninstall ${game.title}"
+                                )
+                            }
                         }
                     }
                 }

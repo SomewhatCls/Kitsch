@@ -32,6 +32,7 @@ enum class AppThemeMode(val label: String) {
 @Serializable
 data class UserPreferences(
     val enableGamePageRecoloring: Boolean = true,
+    val expandedLibraryView: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val useDynamicColor: Boolean = true,
     val allowNsfwContent: Boolean = false,
@@ -94,6 +95,10 @@ class UserPreferencesStore @Inject constructor(
 
     suspend fun setGamePageRecoloring(enabled: Boolean) {
         dataStore.updateData { it.copy(enableGamePageRecoloring = enabled) }
+    }
+
+    suspend fun setExpandedLibraryView(enabled: Boolean) {
+        dataStore.updateData { it.copy(expandedLibraryView = enabled) }
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {

@@ -10,6 +10,7 @@ import com.example.kitsch.data.auth.EncryptedAuthTokenStore
 import com.example.kitsch.data.repository.AvailableGameUpdate
 import com.example.kitsch.data.repository.DownloadRepository
 import com.example.kitsch.data.repository.LibraryRepository
+import com.example.kitsch.data.settings.UserPreferencesStore
 import com.example.kitsch.domain.model.CollectionSummary
 import com.example.kitsch.domain.model.GameSummary
 import com.example.kitsch.domain.model.InstalledGameItem
@@ -47,6 +48,8 @@ data class LibraryUiState(
     val collectionGames: List<GameSummary> = emptyList(),
     val installedGames: List<InstalledGameItem> = emptyList(),
     val selectedPackageNames: Set<String> = emptySet(),
+    val expandedLibraryView: Boolean = false,
+    val checkingUpdateGameIds: Set<Long> = emptySet(),
     val availableUpdates: Map<Long, AvailableGameUpdate> = emptyMap(),
     val activeUpdateTasks: Map<Long, DownloadTaskEntity> = emptyMap(),
     val pendingExternalUpdate: PendingExternalLibraryUpdate? = null,
@@ -73,6 +76,7 @@ sealed interface LibraryUiEvent {
     data class OpenCollection(val collection: CollectionSummary) : LibraryUiEvent
     data object CloseCollection : LibraryUiEvent
     data object CheckUpdates : LibraryUiEvent
+    data class CheckGameUpdate(val game: InstalledGameItem) : LibraryUiEvent
     data class UpdateGame(val game: InstalledGameItem) : LibraryUiEvent
     data object UpdateAll : LibraryUiEvent
     data class InstallUpdateTask(val task: DownloadTaskEntity) : LibraryUiEvent
@@ -93,7 +97,8 @@ class LibraryViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
     private val apkInstaller: ApkInstaller,
     private val installEventBus: InstallEventBus,
-    private val tokenStore: EncryptedAuthTokenStore
+    private val tokenStore: EncryptedAuthTokenStore,
+    private val userPreferencesStore: UserPreferencesStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -103,6 +108,11 @@ class LibraryViewModel @Inject constructor(
     val effects: SharedFlow<LibraryEffect> = _effects.asSharedFlow()
 
     init {
+        viewModelScope.launch {
+            userPreferencesStore.preferences.collect { prefs ->
+                _uiState.update { it.copy(expandedLibraryView = prefs.expandedLibraryView) }
+            }
+        }
         viewModelScope.launch {
             libraryRepository.syncInstalledGames()
         }
@@ -227,6 +237,7 @@ class LibraryViewModel @Inject constructor(
                 _uiState.update { it.copy(selectedCollection = null, collectionGames = emptyList()) }
             }
             LibraryUiEvent.CheckUpdates -> checkForUpdates()
+            is LibraryUiEvent.CheckGameUpdate -> checkForSingleGameUpdate(event.game)
             is LibraryUiEvent.UpdateGame -> startUpdateForGame(event.game)
             LibraryUiEvent.UpdateAll -> startAllUpdates()
             is LibraryUiEvent.InstallUpdateTask -> installTask(event.task)
@@ -331,6 +342,37 @@ class LibraryViewModel @Inject constructor(
                 it.copy(
                     isRefreshing = false,
                     availableUpdates = foundUpdates,
+                    snackbarMessage = message
+                )
+            }
+        }
+    }
+
+    private fun checkForSingleGameUpdate(game: InstalledGameItem) {
+        if (game.gameId in _uiState.value.checkingUpdateGameIds) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds + game.gameId) }
+            val update = try {
+                libraryRepository.checkForGameUpdate(
+                    installed = game,
+                    isAuthenticated = _uiState.value.isAuthenticated
+                )
+            } finally {
+                _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds - game.gameId) }
+            }
+            _uiState.update { state ->
+                val nextUpdates = if (update != null) {
+                    state.availableUpdates + (game.gameId to update)
+                } else {
+                    state.availableUpdates - game.gameId
+                }
+                val message = if (update != null) {
+                    "Update available for ${game.title}"
+                } else {
+                    "${game.title} is up to date"
+                }
+                state.copy(
+                    availableUpdates = nextUpdates,
                     snackbarMessage = message
                 )
             }

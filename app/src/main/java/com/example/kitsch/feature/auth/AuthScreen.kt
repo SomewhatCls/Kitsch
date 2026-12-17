@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -445,6 +446,18 @@ fun AuthScreen(
                         subtitle = "Use each game's custom colors",
                         checked = prefs.enableGamePageRecoloring,
                         onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetGamePageRecoloring(it)) }
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                    SettingsSwitchRow(
+                        icon = Icons.Default.ViewAgenda,
+                        title = "Expanded library view",
+                        subtitle = "Larger game cards with quick actions",
+                        checked = prefs.expandedLibraryView,
+                        onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetExpandedLibraryView(it)) }
                     )
                 }
             }
