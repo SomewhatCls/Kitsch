@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -52,6 +51,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.example.kitsch.core.database.DownloadTaskEntity
+import com.example.kitsch.core.designsystem.SmoothCollapsingTopAppBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -87,9 +87,9 @@ fun DownloadsScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             val subtitleText = uiState.tasks.takeIf { it.isNotEmpty() }?.let { "${it.size} items" }
-            MediumFlexibleTopAppBar(
-                title = { Text("Downloads") },
-                subtitle = subtitleText?.let { sub -> { Text(sub) } },
+            SmoothCollapsingTopAppBar(
+                title = "Downloads",
+                subtitle = subtitleText,
                 scrollBehavior = scrollBehavior
             )
         }

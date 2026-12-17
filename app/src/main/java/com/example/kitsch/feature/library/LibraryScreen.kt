@@ -49,7 +49,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -83,6 +82,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.example.kitsch.core.designsystem.SmoothCollapsingTopAppBar
 import com.example.kitsch.domain.model.GameSummary
 import com.example.kitsch.domain.model.InstalledGameItem
 
@@ -163,30 +163,32 @@ fun LibraryScreen(
             } else {
                 null
             }
-            MediumFlexibleTopAppBar(
-                title = {
-                    val titleText = when {
-                        uiState.isSelectionMode -> "${uiState.selectedPackageNames.size} selected"
-                        uiState.selectedCollection != null -> uiState.selectedCollection!!.title
-                        else -> "Library"
-                    }
-                    Text(titleText)
-                },
-                subtitle = collectionSubtitle?.let { sub -> { Text(sub) } },
-                navigationIcon = {
-                    when {
-                        uiState.isSelectionMode -> {
-                            IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.ClearSelection) }) {
-                                Icon(Icons.Default.Close, contentDescription = "Cancel selection")
-                            }
-                        }
-                        uiState.selectedCollection != null -> {
-                            IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.CloseCollection) }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to collections")
-                            }
+            val titleText = when {
+                uiState.isSelectionMode -> "${uiState.selectedPackageNames.size} selected"
+                uiState.selectedCollection != null -> uiState.selectedCollection!!.title
+                else -> "Library"
+            }
+            val navIcon: (@Composable () -> Unit)? = when {
+                uiState.isSelectionMode -> {
+                    {
+                        IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.ClearSelection) }) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel selection")
                         }
                     }
-                },
+                }
+                uiState.selectedCollection != null -> {
+                    {
+                        IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.CloseCollection) }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to collections")
+                        }
+                    }
+                }
+                else -> null
+            }
+            SmoothCollapsingTopAppBar(
+                title = titleText,
+                subtitle = collectionSubtitle,
+                navigationIcon = navIcon,
                 actions = {
                     if (uiState.isSelectionMode) {
                         IconButton(onClick = { viewModel.onEvent(LibraryUiEvent.SelectAllInstalled) }) {
@@ -206,6 +208,7 @@ fun LibraryScreen(
                         }
                     }
                 },
+                collapsedEndPadding = if (uiState.isSelectionMode) 104.dp else 16.dp,
                 scrollBehavior = scrollBehavior
             )
         }

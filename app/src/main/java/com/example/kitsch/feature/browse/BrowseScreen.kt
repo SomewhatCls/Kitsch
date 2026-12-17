@@ -63,7 +63,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -97,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.example.kitsch.core.designsystem.SmoothCollapsingTopAppBar
 import com.example.kitsch.domain.model.AndroidTag
 import com.example.kitsch.domain.model.BrowseSort
 import com.example.kitsch.domain.model.GameSummary
@@ -264,12 +264,8 @@ fun BrowseScreen(
             }
         },
         topBar = {
-            MediumFlexibleTopAppBar(
-                title = { Text("Discover") },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface
-                ),
+            SmoothCollapsingTopAppBar(
+                title = "Discover",
                 scrollBehavior = scrollBehavior
             )
         }

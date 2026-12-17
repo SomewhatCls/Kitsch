@@ -78,7 +78,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
@@ -125,6 +124,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -135,6 +135,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.example.kitsch.core.designsystem.SmoothCollapsingTopAppBar
 import com.example.kitsch.core.network.CustomTabsLauncher
 import com.example.kitsch.domain.model.DescriptionBlock
 import com.example.kitsch.domain.model.GamePageTheme
@@ -253,19 +254,9 @@ fun GameDetailScreen(
                 )
             },
             topBar = {
-                LargeFlexibleTopAppBar(
-                    title = {
-                        Text(
-                            text = displayTitle,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    subtitle = {
-                        uiState.detail?.author?.takeIf { it.isNotBlank() }?.let { author ->
-                            Text("by $author")
-                        }
-                    },
+                SmoothCollapsingTopAppBar(
+                    title = displayTitle,
+                    subtitle = uiState.detail?.author?.takeIf { it.isNotBlank() }?.let { "by $it" },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -276,10 +267,11 @@ fun GameDetailScreen(
                             Icon(Icons.Default.Refresh, contentDescription = "Refresh game details")
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                    ),
+                    collapsedEndPadding = 56.dp,
+                    expandedHeight = 136.dp,
+                    expandedTitleFontSize = 28.sp,
+                    maxLinesExpanded = 2,
+                    containerColor = MaterialTheme.colorScheme.surface,
                     scrollBehavior = scrollBehavior
                 )
             }

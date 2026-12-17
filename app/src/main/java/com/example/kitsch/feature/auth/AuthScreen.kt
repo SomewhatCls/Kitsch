@@ -42,7 +42,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -77,6 +76,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.example.kitsch.core.designsystem.SmoothCollapsingTopAppBar
 import com.example.kitsch.core.network.CustomTabsLauncher
 import com.example.kitsch.data.settings.AppThemeMode
 
@@ -126,10 +126,11 @@ fun AuthScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             val signedInSubtitle = uiState.user?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
-            LargeFlexibleTopAppBar(
-                title = { Text("Account") },
-                subtitle = signedInSubtitle?.let { sub -> { Text(sub) } },
+            SmoothCollapsingTopAppBar(
+                title = "Account",
+                subtitle = signedInSubtitle,
                 scrollBehavior = scrollBehavior,
+                collapsedEndPadding = if (uiState.isAuthenticated) 64.dp else 16.dp,
                 actions = {
                     if (uiState.isAuthenticated) {
                         FilledTonalIconButton(
