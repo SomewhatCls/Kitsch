@@ -1,6 +1,9 @@
 package com.example.kitsch.feature.browse
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -25,9 +28,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -114,17 +120,95 @@ fun BrowseScreen(
     val searchFieldState = rememberTextFieldState(initialText = uiState.searchQuery)
     val searchBarState = rememberSearchBarState()
     val pullToRefreshState = rememberPullToRefreshState()
-    val gridState = rememberLazyGridState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val coroutineScope = rememberCoroutineScope()
-    val showScrollToTop by remember {
+
+    val sorts = remember {
+        listOf(
+            BrowseSort.POPULAR,
+            BrowseSort.NEWEST,
+            BrowseSort.FREE,
+            BrowseSort.ON_SALE
+        )
+    }
+    val isCategoryMode = !uiState.isSearching && uiState.selectedTags.isEmpty()
+    val pagerState = rememberPagerState(
+        initialPage = sorts.indexOf(uiState.selectedSort).coerceAtLeast(0),
+        pageCount = { sorts.size }
+    )
+    val popularGridState = rememberLazyGridState()
+    val newestGridState = rememberLazyGridState()
+    val freeGridState = rememberLazyGridState()
+    val onSaleGridState = rememberLazyGridState()
+    val filteredGridState = rememberLazyGridState()
+
+    fun gridStateFor(sort: BrowseSort): LazyGridState = when (sort) {
+        BrowseSort.POPULAR -> popularGridState
+        BrowseSort.NEWEST -> newestGridState
+        BrowseSort.FREE -> freeGridState
+        BrowseSort.ON_SALE -> onSaleGridState
+        else -> popularGridState
+    }
+
+    val activeGridState = if (isCategoryMode) gridStateFor(uiState.selectedSort) else filteredGridState
+
+    val showScrollToTop by remember(activeGridState) {
         derivedStateOf {
-            gridState.firstVisibleItemIndex > 1 || gridState.firstVisibleItemScrollOffset > 300
+            activeGridState.firstVisibleItemIndex > 1 || activeGridState.firstVisibleItemScrollOffset > 300
         }
     }
-    val resetScroll: () -> Unit = {
+
+    val scrollToTopSmooth: (LazyGridState) -> Unit = { targetGridState ->
+        coroutineScope.launch {
+            launch { targetGridState.animateScrollToItem(0) }
+            launch {
+                animate(
+                    initialValue = scrollBehavior.state.heightOffset,
+                    targetValue = 0f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                ) { value, _ ->
+                    scrollBehavior.state.heightOffset = value
+                }
+            }
+        }
+    }
+
+    val resetFilteredScroll: () -> Unit = {
         scrollBehavior.state.heightOffset = 0f
-        coroutineScope.launch { gridState.scrollToItem(0) }
+        coroutineScope.launch { filteredGridState.scrollToItem(0) }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val targetSort = sorts[page]
+                if (uiState.selectedSort != targetSort) {
+                    viewModel.onEvent(BrowseUiEvent.SelectSort(targetSort))
+                }
+                val destGrid = gridStateFor(targetSort)
+                if (destGrid.firstVisibleItemIndex == 0 &&
+                    destGrid.firstVisibleItemScrollOffset == 0 &&
+                    scrollBehavior.state.heightOffset < 0f
+                ) {
+                    animate(
+                        initialValue = scrollBehavior.state.heightOffset,
+                        targetValue = 0f,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                    ) { value, _ ->
+                        scrollBehavior.state.heightOffset = value
+                    }
+                }
+            }
+    }
+
+    LaunchedEffect(uiState.selectedSort, isCategoryMode) {
+        if (isCategoryMode) {
+            val targetPage = sorts.indexOf(uiState.selectedSort)
+            if (targetPage >= 0 && pagerState.currentPage != targetPage) {
+                pagerState.animateScrollToPage(targetPage)
+            }
+        }
     }
 
     LaunchedEffect(resetToDefault) {
@@ -132,7 +216,10 @@ fun BrowseScreen(
             onConsumeReset()
             searchFieldState.clearText()
             viewModel.onEvent(BrowseUiEvent.ResetToDefault)
-            resetScroll()
+            if (pagerState.currentPage != 0) {
+                pagerState.animateScrollToPage(0)
+            }
+            scrollToTopSmooth(popularGridState)
         }
     }
 
@@ -141,7 +228,7 @@ fun BrowseScreen(
             searchFieldState.clearText()
             viewModel.onEvent(BrowseUiEvent.SetSingleTag(externalTagFilter))
             onConsumeExternalTag()
-            resetScroll()
+            resetFilteredScroll()
         }
     }
 
@@ -150,7 +237,7 @@ fun BrowseScreen(
             .distinctUntilChanged()
             .collect { text ->
                 if (text.trim() != uiState.searchQuery) {
-                    resetScroll()
+                    resetFilteredScroll()
                 }
                 viewModel.onEvent(BrowseUiEvent.SearchQueryChanged(text))
             }
@@ -165,12 +252,7 @@ fun BrowseScreen(
                 exit = scaleOut() + fadeOut()
             ) {
                 FloatingActionButton(
-                    onClick = {
-                        coroutineScope.launch {
-                            gridState.animateScrollToItem(0)
-                            scrollBehavior.state.heightOffset = 0f
-                        }
-                    },
+                    onClick = { scrollToTopSmooth(activeGridState) },
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 ) {
@@ -184,6 +266,10 @@ fun BrowseScreen(
         topBar = {
             MediumFlexibleTopAppBar(
                 title = { Text("Discover") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface
+                ),
                 scrollBehavior = scrollBehavior
             )
         }
@@ -232,12 +318,6 @@ fun BrowseScreen(
             }
 
             // M3E Connected ButtonGroup for sort options
-            val sorts = listOf(
-                BrowseSort.POPULAR,
-                BrowseSort.NEWEST,
-                BrowseSort.FREE,
-                BrowseSort.ON_SALE
-            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -252,12 +332,14 @@ fun BrowseScreen(
                         else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                     }
                     ToggleButton(
-                        checked = uiState.selectedSort == sort && uiState.selectedTags.isEmpty() && !uiState.isSearching,
+                        checked = uiState.selectedSort == sort && isCategoryMode,
                         onCheckedChange = { checked ->
                             if (checked) {
                                 searchFieldState.clearText()
                                 viewModel.onEvent(BrowseUiEvent.SelectSort(sort))
-                                resetScroll()
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(index)
+                                }
                             }
                         },
                         shapes = shapes,
@@ -290,7 +372,7 @@ fun BrowseScreen(
                             selected = true,
                             onClick = {
                                 viewModel.onEvent(BrowseUiEvent.ToggleTag(tagSlug))
-                                resetScroll()
+                                resetFilteredScroll()
                             },
                             label = { Text(label) },
                             trailingIcon = {
@@ -305,14 +387,19 @@ fun BrowseScreen(
                 }
             }
 
+            val isRefreshing = if (isCategoryMode) {
+                uiState.feedFor(uiState.selectedSort).isRefreshing
+            } else {
+                uiState.isRefreshing
+            }
             PullToRefreshBox(
-                isRefreshing = uiState.isRefreshing,
+                isRefreshing = isRefreshing,
                 onRefresh = { viewModel.onEvent(BrowseUiEvent.Refresh) },
                 state = pullToRefreshState,
                 indicator = {
                     PullToRefreshDefaults.LoadingIndicator(
                         state = pullToRefreshState,
-                        isRefreshing = uiState.isRefreshing,
+                        isRefreshing = isRefreshing,
                         modifier = Modifier.align(Alignment.TopCenter)
                     )
                 },
@@ -323,96 +410,51 @@ fun BrowseScreen(
                         .fillMaxSize()
                         .nestedScroll(scrollBehavior.nestedScrollConnection)
                 ) {
-                when {
-                    uiState.isLoading && uiState.games.isEmpty() -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            ContainedLoadingIndicator()
-                        }
-                    }
-                    uiState.errorMessage != null && uiState.games.isEmpty() -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = uiState.errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(onClick = { viewModel.onEvent(BrowseUiEvent.Refresh) }) {
-                                Text("Retry")
-                            }
-                        }
-                    }
-                    uiState.games.isEmpty() -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (uiState.isSearching) {
-                                    "No Android games found for \"${uiState.searchQuery}\""
-                                } else {
-                                    "No games found"
-                                },
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    else -> {
-                        LazyVerticalGrid(
-                            state = gridState,
-                            columns = GridCells.Adaptive(minSize = 172.dp),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = 88.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    if (isCategoryMode) {
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 1,
                             modifier = Modifier.fillMaxSize()
-                        ) {
-                            itemsIndexed(
-                                items = uiState.games,
-                                key = { index, item -> "${item.url}_$index" }
-                            ) { index, game ->
-                                if (index >= uiState.games.lastIndex - 4 && uiState.hasMorePages) {
-                                    LaunchedEffect(index, uiState.currentPage) {
-                                        viewModel.onEvent(BrowseUiEvent.LoadNextPage)
-                                    }
-                                }
-                                GameGridCard(
-                                    game = game,
-                                    isInstalled = uiState.isInstalled(game),
-                                    isOwned = uiState.isOwned(game),
-                                    onClick = { onGameClick(game) }
-                                )
-                            }
-
-                            if (uiState.isLoadingMore) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(16.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        LoadingIndicator()
-                                    }
-                                }
-                            }
+                        ) { pageIndex ->
+                            val pageSort = sorts[pageIndex]
+                            val feed = uiState.feedFor(pageSort)
+                            BrowseGamesGridContent(
+                                games = feed.games,
+                                isLoading = feed.isLoading || (!feed.hasLoaded && feed.errorMessage == null),
+                                isLoadingMore = feed.isLoadingMore,
+                                hasMorePages = feed.hasMorePages,
+                                currentPage = feed.currentPage,
+                                errorMessage = feed.errorMessage,
+                                emptyMessage = "No games found",
+                                gridState = gridStateFor(pageSort),
+                                isInstalled = uiState::isInstalled,
+                                isOwned = uiState::isOwned,
+                                onGameClick = onGameClick,
+                                onRetry = { viewModel.onEvent(BrowseUiEvent.Refresh) },
+                                onLoadNextPage = { viewModel.onEvent(BrowseUiEvent.LoadNextPage(pageSort)) }
+                            )
                         }
+                    } else {
+                        BrowseGamesGridContent(
+                            games = uiState.games,
+                            isLoading = uiState.isLoading,
+                            isLoadingMore = uiState.isLoadingMore,
+                            hasMorePages = uiState.hasMorePages,
+                            currentPage = uiState.currentPage,
+                            errorMessage = uiState.errorMessage,
+                            emptyMessage = if (uiState.isSearching) {
+                                "No Android games found for \"${uiState.searchQuery}\""
+                            } else {
+                                "No games found"
+                            },
+                            gridState = filteredGridState,
+                            isInstalled = uiState::isInstalled,
+                            isOwned = uiState::isOwned,
+                            onGameClick = onGameClick,
+                            onRetry = { viewModel.onEvent(BrowseUiEvent.Refresh) },
+                            onLoadNextPage = { viewModel.onEvent(BrowseUiEvent.LoadNextPage()) }
+                        )
                     }
-                }
                 }
             }
         }
@@ -443,7 +485,7 @@ fun BrowseScreen(
         val toggleTag: (String) -> Unit = { slug ->
             searchFieldState.clearText()
             viewModel.onEvent(BrowseUiEvent.ToggleTag(slug))
-            resetScroll()
+            resetFilteredScroll()
         }
         val sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
@@ -562,6 +604,111 @@ fun BrowseScreen(
                                     label = { Text(tag.label) }
                                 )
                             }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun BrowseGamesGridContent(
+    games: List<GameSummary>,
+    isLoading: Boolean,
+    isLoadingMore: Boolean,
+    hasMorePages: Boolean,
+    currentPage: Int,
+    errorMessage: String?,
+    emptyMessage: String,
+    gridState: LazyGridState,
+    isInstalled: (GameSummary) -> Boolean,
+    isOwned: (GameSummary) -> Boolean,
+    onGameClick: (GameSummary) -> Unit,
+    onRetry: () -> Unit,
+    onLoadNextPage: () -> Unit
+) {
+    when {
+        isLoading && games.isEmpty() -> {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                ContainedLoadingIndicator()
+            }
+        }
+        errorMessage != null && games.isEmpty() -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(onClick = onRetry) {
+                    Text("Retry")
+                }
+            }
+        }
+        games.isEmpty() -> {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = emptyMessage,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        else -> {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Adaptive(minSize = 172.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 88.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                itemsIndexed(
+                    items = games,
+                    key = { index, item -> "${item.url}_$index" }
+                ) { index, game ->
+                    if (index >= games.lastIndex - 4 && hasMorePages) {
+                        LaunchedEffect(index, currentPage) {
+                            onLoadNextPage()
+                        }
+                    }
+                    GameGridCard(
+                        game = game,
+                        isInstalled = isInstalled(game),
+                        isOwned = isOwned(game),
+                        onClick = { onGameClick(game) }
+                    )
+                }
+
+                if (isLoadingMore) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            LoadingIndicator()
+                        }
                     }
                 }
             }
