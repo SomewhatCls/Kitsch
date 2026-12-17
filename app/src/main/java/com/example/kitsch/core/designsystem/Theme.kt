@@ -113,22 +113,23 @@ fun ColorScheme.withGamePageTheme(theme: GamePageTheme?): ColorScheme {
 
     if (rawSurface == null && rawBg == null && rawAccent == null) return this
 
-    val surface = tameSurfaceColor(rawSurface ?: this.surface)
-    val background = tameSurfaceColor(rawBg ?: rawSurface ?: this.surface)
+    val isDarkTheme = this.surface.luminance() < 0.5f
+    val surface = tameSurfaceColor(rawSurface ?: this.surface, isDarkTheme = isDarkTheme)
+    val background = tameSurfaceColor(rawBg ?: rawSurface ?: this.surface, isDarkTheme = isDarkTheme)
     val baseInk = bestOnColor(surface)
     val usesLightInk = baseInk == Color(0xFFFFFFFF)
 
     // Step containers in the direction that INCREASES contrast with baseInk, so onSurface
     // remains highly readable across surface, cards, floating toolbar, and navigation bar.
     val containerStepTarget = if (usesLightInk) {
-        if (surface.luminance() < 0.04f) Color.White else Color.Black
-    } else {
         Color.White
+    } else {
+        Color.Black
     }
-    val surfaceContainerLow = lerp(surface, containerStepTarget, 0.08f)
-    val surfaceContainer = lerp(surface, containerStepTarget, 0.15f)
-    val surfaceContainerHigh = lerp(surface, containerStepTarget, 0.22f)
-    val surfaceContainerHighest = lerp(surface, containerStepTarget, 0.28f)
+    val surfaceContainerLow = lerp(surface, containerStepTarget, if (usesLightInk) 0.05f else 0.03f)
+    val surfaceContainer = lerp(surface, containerStepTarget, if (usesLightInk) 0.09f else 0.06f)
+    val surfaceContainerHigh = lerp(surface, containerStepTarget, if (usesLightInk) 0.14f else 0.10f)
+    val surfaceContainerHighest = lerp(surface, containerStepTarget, if (usesLightInk) 0.19f else 0.14f)
 
     // Strict WCAG AA/AAA text contrast on surface AND container levels
     val safeOnSurface = ensureContrastAgainstAll(
@@ -292,28 +293,60 @@ private fun ensureContrastingButtonColor(seed: Color, againstSurface: Color): Co
 
 /**
  * Dampens hypersaturated / neon game page backgrounds into comfortable Material 3 tonal surfaces
- * while preserving the page's hue identity and light-vs-dark mood.
+ * while preserving the page's hue identity. When [isDarkTheme] is provided, lightness is also
+ * adapted to fit the active light or dark app theme (preventing bright pages in dark mode and
+ * pitch-black pages in light mode).
  */
-internal fun tameSurfaceColor(color: Color): Color {
+internal fun tameSurfaceColor(color: Color, isDarkTheme: Boolean? = null): Color {
     val (h, s, l) = rgbToHsl(color)
-    if (s <= 0.25f) return color
 
     // Soft-compress saturation above 0.25 so muted/earthy tones stay faithful
     // while neon colors (S -> 1.0) cap cleanly at ~0.34.
-    val tamedS = (0.25f + (s - 0.25f) * 0.12f).coerceAtMost(0.34f)
-
-    // For highly saturated mid-tone backgrounds (e.g. neon magenta/yellow/green),
-    // also ease lightness out of the eye-straining middle band toward a soft pastel
-    // or deep moody surface based on perceived luminance.
-    val tamedL = if (s > 0.45f && l in 0.26f..0.82f) {
-        val excess = ((s - 0.45f) / 0.55f).coerceIn(0f, 1f)
-        val targetL = if (color.luminance() >= 0.22f) 0.89f else 0.18f
-        l + (targetL - l) * (excess * 0.82f)
+    val tamedS = if (s <= 0.25f) {
+        s
     } else {
-        l
+        (0.25f + (s - 0.25f) * 0.12f).coerceAtMost(0.34f)
     }
 
-    return hslToColor(h, tamedS, tamedL)
+    val tamedL = when (isDarkTheme) {
+        true -> {
+            // Keep dark surfaces dark and remap bright/mid-tone pages into a moody tinted dark band.
+            if (l <= 0.20f) {
+                l.coerceAtLeast(0.08f)
+            } else {
+                // Compress l in (0.20..1.0) into (0.20..0.13) so bright pages never glare in dark mode
+                val t = ((l - 0.20f) / 0.80f).coerceIn(0f, 1f)
+                (0.20f - t * 0.07f).coerceIn(0.11f, 0.20f)
+            }
+        }
+        false -> {
+            // Keep light surfaces comfortably light and lift dark pages into a soft pastel tint.
+            if (l >= 0.82f) {
+                l.coerceAtMost(0.96f)
+            } else {
+                val t = (l / 0.82f).coerceIn(0f, 1f)
+                (0.84f + t * 0.09f).coerceIn(0.84f, 0.94f)
+            }
+        }
+        null -> {
+            if (s <= 0.25f) return color
+            if (s > 0.45f && l in 0.26f..0.82f) {
+                val excess = ((s - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                val targetL = if (color.luminance() >= 0.22f) 0.89f else 0.18f
+                l + (targetL - l) * (excess * 0.82f)
+            } else {
+                l
+            }
+        }
+    }
+
+    val finalS = when (isDarkTheme) {
+        true -> tamedS.coerceAtMost(0.32f)
+        false -> tamedS.coerceAtMost(0.30f)
+        null -> tamedS
+    }
+
+    return hslToColor(h, finalS, tamedL)
 }
 
 /**

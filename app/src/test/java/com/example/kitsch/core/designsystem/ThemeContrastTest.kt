@@ -100,4 +100,36 @@ class ThemeContrastTest {
         assertTrue("Earthy brown should remain warm and muted, was S=$brnS", brnS in 0.24f..0.34f)
         assertTrue("Earthy brown lightness should stay faithful, was L=$brnL", brnL in 0.42f..0.50f)
     }
+
+    @Test
+    fun `withGamePageTheme adapts bright pages for dark mode and dark pages for light mode`() {
+        val brightWhiteTheme = GamePageTheme(
+            backgroundColorHex = "#FFFFFF",
+            surfaceColorHex = "#FFF8E7",
+            textColorHex = "#222222",
+            accentColorHex = "#FF3ED8"
+        )
+        val darkBlackTheme = GamePageTheme(
+            backgroundColorHex = "#08080A",
+            surfaceColorHex = "#101218",
+            textColorHex = "#EEEEEE",
+            accentColorHex = "#4488FF"
+        )
+
+        val darkModeOnBrightPage = KitschDarkColorScheme.withGamePageTheme(brightWhiteTheme)
+        val (_, _, darkL) = rgbToHsl(darkModeOnBrightPage.surface)
+        assertTrue("Dark mode should keep bright game pages dark, was L=$darkL", darkL <= 0.22f)
+        assertTrue(
+            "Dark mode onSurface contrast failed: ${contrastRatio(darkModeOnBrightPage.onSurface, darkModeOnBrightPage.surface)}",
+            contrastRatio(darkModeOnBrightPage.onSurface, darkModeOnBrightPage.surface) >= 4.5f
+        )
+
+        val lightModeOnDarkPage = KitschLightColorScheme.withGamePageTheme(darkBlackTheme)
+        val (_, _, lightL) = rgbToHsl(lightModeOnDarkPage.surface)
+        assertTrue("Light mode should lift dark game pages into soft light surfaces, was L=$lightL", lightL >= 0.80f)
+        assertTrue(
+            "Light mode onSurface contrast failed: ${contrastRatio(lightModeOnDarkPage.onSurface, lightModeOnDarkPage.surface)}",
+            contrastRatio(lightModeOnDarkPage.onSurface, lightModeOnDarkPage.surface) >= 4.5f
+        )
+    }
 }
