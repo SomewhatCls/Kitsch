@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,7 +74,7 @@ fun KitschApp(
     val topLevelBackStack = remember { TopLevelBackStack<NavKey>(KitschNavKey.Browse) }
     var pendingBrowseTag by remember { mutableStateOf<String?>(null) }
     var pendingBrowseReset by remember { mutableStateOf(false) }
-    var activeGamePageTheme by remember { mutableStateOf<GamePageTheme?>(null) }
+    val gamePageThemes = remember { mutableStateMapOf<String, GamePageTheme?>() }
 
     LaunchedEffect(openDownloadsSignal) {
         if (openDownloadsSignal > 0) {
@@ -82,16 +83,11 @@ fun KitschApp(
     }
 
     val currentTopKey = topLevelBackStack.backStack.lastOrNull()
-    val isViewingDetail = currentTopKey is KitschNavKey.Detail
-
-    // Clear game theme whenever navigating away from a Detail screen
-    LaunchedEffect(isViewingDetail) {
-        if (!isViewingDetail) {
-            activeGamePageTheme = null
-        }
+    val effectiveGameTheme = if (enableGamePageRecoloring && currentTopKey is KitschNavKey.Detail) {
+        gamePageThemes[currentTopKey.gameUrl]
+    } else {
+        null
     }
-
-    val effectiveGameTheme = if (enableGamePageRecoloring && isViewingDetail) activeGamePageTheme else null
     val baseColorScheme = MaterialTheme.colorScheme
     val targetColorScheme = remember(baseColorScheme, effectiveGameTheme) {
         baseColorScheme.withGamePageTheme(effectiveGameTheme)
@@ -247,7 +243,7 @@ fun KitschApp(
                                 topLevelBackStack.popToRoot(KitschNavKey.Browse)
                             },
                             onPageThemeChanged = { theme ->
-                                activeGamePageTheme = theme
+                                gamePageThemes[detail.gameUrl] = theme
                             },
                             onRequestUnknownSources = openUnknownSourcesSettings,
                             onLaunchPackage = launchPackage,
