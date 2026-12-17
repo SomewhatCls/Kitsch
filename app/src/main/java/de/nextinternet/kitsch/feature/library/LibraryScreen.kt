@@ -6,9 +6,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,9 +20,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +61,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
@@ -62,6 +70,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
@@ -77,12 +86,15 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -101,6 +113,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -110,6 +123,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -120,6 +134,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -188,6 +208,33 @@ fun LibraryScreen(
     val installedListState = rememberLazyListState()
     val ownedListState = rememberLazyListState()
     val collectionsListState = rememberLazyListState()
+    val collectionGamesListState = rememberLazyListState()
+
+    val activeListState = when {
+        uiState.selectedCollection != null -> collectionGamesListState
+        uiState.selectedTab == LibraryTab.INSTALLED -> installedListState
+        uiState.selectedTab == LibraryTab.OWNED -> ownedListState
+        else -> collectionsListState
+    }
+    val showScrollToTop by remember(activeListState) {
+        derivedStateOf {
+            activeListState.firstVisibleItemIndex > 1 || activeListState.firstVisibleItemScrollOffset > 300
+        }
+    }
+    val scrollToTopSmooth: (LazyListState) -> Unit = { targetListState ->
+        coroutineScope.launch {
+            launch { targetListState.animateScrollToItem(0) }
+            launch {
+                animate(
+                    initialValue = scrollBehavior.state.heightOffset,
+                    targetValue = 0f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                ) { value, _ ->
+                    scrollBehavior.state.heightOffset = value
+                }
+            }
+        }
+    }
 
     LaunchedEffect(orientation) {
         focusManager.clearFocus(force = true)
@@ -303,20 +350,11 @@ fun LibraryScreen(
         task == null || task.status == "COMPLETED"
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        floatingActionButton = {
-            val showFab = uiState.isSelectionMode || (
-                uiState.selectedCollection == null &&
-                    uiState.selectedTab == LibraryTab.INSTALLED &&
-                    uiState.installedGames.isNotEmpty()
-                )
-            AnimatedVisibility(
-                visible = showFab,
-                enter = scaleIn() + fadeIn(),
-                exit = scaleOut() + fadeOut()
-            ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            floatingActionButton = {
                 if (uiState.isSelectionMode) {
                     val count = uiState.selectedPackageNames.size
                     val bytes = uiState.selectedStorageBytes
@@ -344,38 +382,58 @@ fun LibraryScreen(
                         text = { Text(label) }
                     )
                 } else {
-                    ExtendedFloatingActionButton(
-                        onClick = {
-                            if (pendingUpdateCount > 0) {
-                                viewModel.onEvent(LibraryUiEvent.UpdateAll)
-                            } else if (!uiState.isCheckingAllUpdates) {
-                                viewModel.onEvent(LibraryUiEvent.CheckUpdates)
-                            }
-                        },
-                        icon = {
-                            if (uiState.isCheckingAllUpdates && pendingUpdateCount == 0) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(Icons.Default.SystemUpdate, contentDescription = null)
-                            }
-                        },
-                        text = {
-                            Text(
-                                when {
-                                    pendingUpdateCount > 1 -> "Update all ($pendingUpdateCount)"
-                                    pendingUpdateCount == 1 -> "Update (1)"
-                                    uiState.isCheckingAllUpdates -> "Checking..."
-                                    else -> "Check updates"
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (pendingUpdateCount > 0 &&
+                            uiState.selectedCollection == null &&
+                            uiState.selectedTab == LibraryTab.INSTALLED
+                        ) {
+                            ExtendedFloatingActionButton(
+                                onClick = { viewModel.onEvent(LibraryUiEvent.UpdateAll) },
+                                icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+                                text = {
+                                    Text(
+                                        if (pendingUpdateCount > 1) {
+                                            "Update all ($pendingUpdateCount)"
+                                        } else {
+                                            "Update (1)"
+                                        }
+                                    )
                                 }
                             )
                         }
-                    )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            LibrarySortFloatingPill(
+                                selectedSort = uiState.selectedSort,
+                                sortAscending = uiState.sortAscending,
+                                onSelectSort = { viewModel.onEvent(LibraryUiEvent.SelectSort(it)) },
+                                onToggleDirection = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) }
+                            )
+                            AnimatedVisibility(
+                                visible = showScrollToTop,
+                                enter = scaleIn() + fadeIn(),
+                                exit = scaleOut() + fadeOut()
+                            ) {
+                                FloatingActionButton(
+                                    onClick = { scrollToTopSmooth(activeListState) },
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowUp,
+                                        contentDescription = "Scroll to top"
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-        },
+            },
         topBar = {
             val topBarSubtitle = when {
                 uiState.isSelectionMode && uiState.selectedStorageBytes > 0L ->
@@ -538,59 +596,6 @@ fun LibraryScreen(
                 }
             }
 
-            if (!uiState.isSelectionMode) {
-                val sortOptions = LibrarySort.entries
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    sortOptions.forEach { sort ->
-                        val isSelected = uiState.selectedSort == sort
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { viewModel.onEvent(LibraryUiEvent.SelectSort(sort)) },
-                            label = {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = sort.label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = if (uiState.sortAscending) {
-                                                    Icons.Default.ArrowUpward
-                                                } else {
-                                                    Icons.Default.ArrowDownward
-                                                },
-                                                contentDescription = if (uiState.sortAscending) {
-                                                    "Ascending"
-                                                } else {
-                                                    "Descending"
-                                                },
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-
             PullToRefreshBox(
                 isRefreshing = uiState.isRefreshing,
                 onRefresh = { viewModel.onEvent(LibraryUiEvent.Refresh) },
@@ -622,6 +627,7 @@ fun LibraryScreen(
                             expandedView = uiState.expandedLibraryView,
                             enableCardRecoloring = uiState.enableLibraryCardRecoloring,
                             cachedGameThemes = uiState.cachedGameThemes,
+                            listState = collectionGamesListState,
                             onGameClick = { g -> onGameClick(g.url, g.id, g.title, g.coverUrl) }
                         )
                     } else {
@@ -804,6 +810,17 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+        }
+
+        AnimatedVisibility(
+            visible = uiState.showPullToRefreshHint && !uiState.isSelectionMode,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(180))
+        ) {
+            PullToRefreshSpotlightOverlay(
+                onDismiss = { viewModel.onEvent(LibraryUiEvent.DismissPullToRefreshHint) }
+            )
         }
     }
 
@@ -1521,6 +1538,221 @@ private fun formatTagLabel(slug: String): String {
 private fun formatLibraryMb(bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
     return "${"%.1f".format(mb)} MB"
+}
+
+@Composable
+private fun LibrarySortFloatingPill(
+    selectedSort: LibrarySort,
+    sortAscending: Boolean,
+    onSelectSort: (LibrarySort) -> Unit,
+    onToggleDirection: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            shadowElevation = 6.dp,
+            tonalElevation = 3.dp
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.height(52.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .clickable { menuExpanded = true }
+                        .padding(start = 16.dp, end = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                        contentDescription = "Sort by",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = selectedSort.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
+                }
+
+                VerticalDivider(
+                    modifier = Modifier.height(22.dp),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.2f)
+                )
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .clickable(onClick = onToggleDirection)
+                        .padding(start = 10.dp, end = 14.dp)
+                ) {
+                    Icon(
+                        imageVector = if (sortAscending) {
+                            Icons.Default.ArrowUpward
+                        } else {
+                            Icons.Default.ArrowDownward
+                        },
+                        contentDescription = if (sortAscending) {
+                            "Sort ascending"
+                        } else {
+                            "Sort descending"
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false }
+        ) {
+            LibrarySort.entries.forEach { sort ->
+                val isSelected = sort == selectedSort
+                DropdownMenuItem(
+                    text = { Text(sort.label) },
+                    leadingIcon = {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        if (!isSelected) {
+                            onSelectSort(sort)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PullToRefreshSpotlightOverlay(
+    onDismiss: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "pull_hint_bounce")
+    val arrowOffsetDp by infiniteTransition.animateFloat(
+        initialValue = -6f,
+        targetValue = 10f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pull_hint_offset"
+    )
+    val spotlightCenterY = 220.dp
+    val spotlightRadius = 64.dp
+    val scrimColor = Color.Black.copy(alpha = 0.64f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        ) {
+            drawRect(color = scrimColor)
+            val center = Offset(size.width / 2f, spotlightCenterY.toPx())
+            val radiusPx = spotlightRadius.toPx()
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to Color.Black,
+                    0.72f to Color.Black,
+                    1f to Color.Transparent,
+                    center = center,
+                    radius = radiusPx * 1.35f
+                ),
+                radius = radiusPx * 1.35f,
+                center = center,
+                blendMode = BlendMode.Clear
+            )
+        }
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = spotlightCenterY - 24.dp)
+                .size(48.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shadowElevation = 6.dp,
+                modifier = Modifier.graphicsLayer {
+                    translationY = arrowOffsetDp.dp.toPx()
+                }
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowDownward,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = spotlightCenterY + spotlightRadius + 24.dp)
+                .padding(horizontal = 24.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Pull to check for updates",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Swipe down from the top of your library anytime to check all installed games for updates.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FilledTonalButton(onClick = onDismiss) {
+                        Text("Got it")
+                    }
+                }
+            }
+        }
+    }
 }
 
 internal fun formatStorageSize(bytes: Long): String {

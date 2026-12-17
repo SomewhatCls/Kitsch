@@ -44,7 +44,8 @@ data class UserPreferences(
     val hasCompletedOnboarding: Boolean = false,
     val completedPermissionsVersion: Int = 0,
     val librarySort: String = "RECENT",
-    val librarySortAscending: Boolean = false
+    val librarySortAscending: Boolean = false,
+    val hasSeenLibraryPullToRefreshHint: Boolean = false
 ) {
     companion object {
         /**
@@ -154,6 +155,12 @@ class UserPreferencesStore @Inject constructor(
                 librarySort = sort,
                 librarySortAscending = ascending
             )
+        }
+    }
+
+    suspend fun setHasSeenLibraryPullToRefreshHint(seen: Boolean) {
+        dataStore.updateData {
+            it.copy(hasSeenLibraryPullToRefreshHint = seen)
         }
     }
 }

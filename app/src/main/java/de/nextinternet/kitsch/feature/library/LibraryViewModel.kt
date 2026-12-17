@@ -70,6 +70,7 @@ data class LibraryUiState(
     val availableUpdates: Map<Long, AvailableGameUpdate> = emptyMap(),
     val activeUpdateTasks: Map<Long, DownloadTaskEntity> = emptyMap(),
     val pendingExternalUpdate: PendingExternalLibraryUpdate? = null,
+    val showPullToRefreshHint: Boolean = false,
     val errorMessage: String? = null,
     val snackbarMessage: String? = null
 ) {
@@ -212,6 +213,7 @@ sealed interface LibraryUiEvent {
     data object ClearTags : LibraryUiEvent
     data object OpenFilterSheet : LibraryUiEvent
     data object DismissFilterSheet : LibraryUiEvent
+    data object DismissPullToRefreshHint : LibraryUiEvent
     data object Refresh : LibraryUiEvent
     data object SyncInstalled : LibraryUiEvent
     data class ToggleSelectPackage(val packageName: String) : LibraryUiEvent
@@ -262,7 +264,8 @@ class LibraryViewModel @Inject constructor(
                         expandedLibraryView = !prefs.compactLibraryView,
                         enableLibraryCardRecoloring = prefs.enableLibraryCardRecoloring,
                         selectedSort = persistedSort,
-                        sortAscending = prefs.librarySortAscending
+                        sortAscending = prefs.librarySortAscending,
+                        showPullToRefreshHint = !prefs.hasSeenLibraryPullToRefreshHint
                     )
                 }
                 if (prefs.enableLibraryCardRecoloring) {
@@ -423,7 +426,19 @@ class LibraryViewModel @Inject constructor(
             LibraryUiEvent.DismissFilterSheet -> {
                 _uiState.update { it.copy(showFilterSheet = false) }
             }
+            LibraryUiEvent.DismissPullToRefreshHint -> {
+                _uiState.update { it.copy(showPullToRefreshHint = false) }
+                viewModelScope.launch {
+                    userPreferencesStore.setHasSeenLibraryPullToRefreshHint(true)
+                }
+            }
             LibraryUiEvent.Refresh -> {
+                if (_uiState.value.showPullToRefreshHint) {
+                    _uiState.update { it.copy(showPullToRefreshHint = false) }
+                    viewModelScope.launch {
+                        userPreferencesStore.setHasSeenLibraryPullToRefreshHint(true)
+                    }
+                }
                 if (_uiState.value.selectedTab == LibraryTab.INSTALLED) {
                     viewModelScope.launch { libraryRepository.syncInstalledGames() }
                     checkForUpdates()
