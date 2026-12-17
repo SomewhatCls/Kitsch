@@ -189,7 +189,14 @@ private fun DownloadTaskCard(
                 }
             }
 
-            if (task.status == "INSTALLING") {
+            if (task.status == "UNPACKING") {
+                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = "Unpacking archive...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (task.status == "INSTALLING") {
                 LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Text(
                     text = "Preparing install...",

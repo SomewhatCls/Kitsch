@@ -165,7 +165,7 @@ class UploadResolver @Inject constructor() {
     }
 
     companion object {
-        private val ACTIVE_DOWNLOAD_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING")
+        private val ACTIVE_DOWNLOAD_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING", "UNPACKING")
         private val NON_INSTALLABLE_TYPES = setOf(
             "html",
             "soundtrack",

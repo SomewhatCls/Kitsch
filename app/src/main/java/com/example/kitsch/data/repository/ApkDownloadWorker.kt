@@ -8,6 +8,8 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.example.kitsch.core.database.DownloadTaskDao
+import com.example.kitsch.core.installer.ApkArchiveExtractor
+import com.example.kitsch.core.installer.ApkExtractionResult
 import com.example.kitsch.core.installer.ApkInstaller
 import com.example.kitsch.core.notifications.AppForegroundTracker
 import com.example.kitsch.core.notifications.DownloadNotificationManager
@@ -33,6 +35,7 @@ class ApkDownloadWorker @AssistedInject constructor(
     private val okHttpClient: OkHttpClient,
     private val downloadTaskDao: DownloadTaskDao,
     private val apkInstaller: ApkInstaller,
+    private val apkArchiveExtractor: ApkArchiveExtractor,
     private val appForegroundTracker: AppForegroundTracker,
     private val downloadNotificationManager: DownloadNotificationManager,
     private val json: Json
@@ -83,6 +86,7 @@ class ApkDownloadWorker @AssistedInject constructor(
             // 1. Prepare internal storage directory: context.filesDir/apks/
             val apksDir = File(appContext.filesDir, "apks").apply { mkdirs() }
             val safeName = buildSafeApkFilename(filename, gameId, uploadId)
+            val tempDownloadFile = File(apksDir, "$safeName.part")
             val targetFile = File(apksDir, safeName)
 
             // 2. Streaming OkHttp client (avoids buffering large APKs into RAM)
@@ -102,7 +106,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                     handleDownloadResponse(
                         response = response,
                         downloadClient = downloadClient,
-                        targetFile = targetFile,
+                        targetFile = tempDownloadFile,
                         workId = workId,
                         title = title
                     )
@@ -129,7 +133,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                     handleDownloadResponse(
                         response = initialResponse,
                         downloadClient = downloadClient,
-                        targetFile = targetFile,
+                        targetFile = tempDownloadFile,
                         workId = workId,
                         title = title
                     )
@@ -138,10 +142,12 @@ class ApkDownloadWorker @AssistedInject constructor(
 
             when (outcome) {
                 is DownloadOutcome.Cancelled -> {
+                    tempDownloadFile.delete()
                     downloadNotificationManager.cancelProgress(workId)
                     return@withContext Result.failure()
                 }
                 is DownloadOutcome.NeedsWebCapture -> {
+                    tempDownloadFile.delete()
                     downloadNotificationManager.cancelProgress(workId)
                     downloadTaskDao.updateResult(
                         workId = workId,
@@ -155,10 +161,37 @@ class ApkDownloadWorker @AssistedInject constructor(
                 DownloadOutcome.Completed -> Unit
             }
 
+            // 3. Unpack ZIP archive if the download wrapped an APK inside a compressed archive
+            val finalApkFile = when (
+                val extraction = apkArchiveExtractor.prepareInstallableApk(
+                    downloadedFile = tempDownloadFile,
+                    outputApkFile = targetFile,
+                    onUnpackingStarted = {
+                        downloadTaskDao.updateProgress(
+                            workId = workId,
+                            status = "UNPACKING",
+                            bytesDownloaded = tempDownloadFile.length(),
+                            totalBytes = tempDownloadFile.length(),
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                        downloadNotificationManager.notifyProgress(
+                            workId = workId,
+                            title = title,
+                            progress = -1,
+                            downloadedBytes = 0L,
+                            totalBytes = 0L
+                        )
+                    }
+                )
+            ) {
+                is ApkExtractionResult.Ready -> extraction.apkFile
+                is ApkExtractionResult.Failure -> error(extraction.message)
+            }
+
             downloadTaskDao.updateResult(
                 workId = workId,
                 status = "COMPLETED",
-                apkFilePath = targetFile.absolutePath,
+                apkFilePath = finalApkFile.absolutePath,
                 errorMessage = null,
                 updatedAtMillis = System.currentTimeMillis()
             )
@@ -170,12 +203,12 @@ class ApkDownloadWorker @AssistedInject constructor(
                     downloadTaskDao.updateResult(
                         workId = workId,
                         status = "INSTALLING",
-                        apkFilePath = targetFile.absolutePath,
+                        apkFilePath = finalApkFile.absolutePath,
                         errorMessage = null,
                         updatedAtMillis = System.currentTimeMillis()
                     )
                     apkInstaller.installApk(
-                        apkFilePath = targetFile.absolutePath,
+                        apkFilePath = finalApkFile.absolutePath,
                         gameId = gameId,
                         gameUrl = gameUrl,
                         title = title,
@@ -187,7 +220,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                     downloadTaskDao.updateResult(
                         workId = workId,
                         status = "COMPLETED",
-                        apkFilePath = targetFile.absolutePath,
+                        apkFilePath = finalApkFile.absolutePath,
                         errorMessage = null,
                         updatedAtMillis = System.currentTimeMillis()
                     )
@@ -203,7 +236,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                     uploadId = uploadId,
                     buildId = buildId,
                     channelName = channelName,
-                    apkFilePath = targetFile.absolutePath
+                    apkFilePath = finalApkFile.absolutePath
                 )
             }
             Result.success()
@@ -362,7 +395,7 @@ class ApkDownloadWorker @AssistedInject constructor(
 
         downloadTaskDao.updateProgress(
             workId = workId,
-            status = "COMPLETED",
+            status = "DOWNLOADING",
             bytesDownloaded = downloadedBytes,
             totalBytes = if (totalBytes > 0L) totalBytes else downloadedBytes,
             updatedAtMillis = System.currentTimeMillis()
