@@ -42,7 +42,9 @@ data class UserPreferences(
     val checkForAppUpdatesOnStartup: Boolean = true,
     val skippedAppUpdateVersion: String? = null,
     val hasCompletedOnboarding: Boolean = false,
-    val completedPermissionsVersion: Int = 0
+    val completedPermissionsVersion: Int = 0,
+    val librarySort: String = "RECENT",
+    val librarySortAscending: Boolean = false
 ) {
     companion object {
         /**
@@ -142,6 +144,15 @@ class UserPreferencesStore @Inject constructor(
             it.copy(
                 hasCompletedOnboarding = completed,
                 completedPermissionsVersion = if (completed) permissionsVersion else 0
+            )
+        }
+    }
+
+    suspend fun setLibrarySort(sort: String, ascending: Boolean) {
+        dataStore.updateData {
+            it.copy(
+                librarySort = sort,
+                librarySortAscending = ascending
             )
         }
     }

@@ -83,7 +83,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -456,8 +455,8 @@ fun LibraryScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Tune,
-                                        contentDescription = "Sort and filter",
-                                        tint = if (uiState.hasActiveFilterOrSort) {
+                                        contentDescription = "Filter by tag",
+                                        tint = if (uiState.selectedTags.isNotEmpty()) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -470,7 +469,7 @@ fun LibraryScreen(
                     )
                 }
 
-                if (uiState.hasActiveFilterOrSort) {
+                if (uiState.selectedTags.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -479,24 +478,6 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (uiState.selectedSort != LibrarySort.RECENT || uiState.sortAscending) {
-                            FilterChip(
-                                selected = true,
-                                onClick = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (uiState.sortAscending) {
-                                            Icons.Default.ArrowUpward
-                                        } else {
-                                            Icons.Default.ArrowDownward
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("${uiState.selectedSort.label} · ${uiState.sortDirectionLabel}") }
-                            )
-                        }
                         uiState.selectedTags.forEach { tag ->
                             FilterChip(
                                 selected = true,
@@ -545,6 +526,59 @@ fun LibraryScreen(
                         ) {
                             Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                }
+            }
+
+            if (!uiState.isSelectionMode) {
+                val sortOptions = LibrarySort.entries
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    sortOptions.forEach { sort ->
+                        val isSelected = uiState.selectedSort == sort
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { viewModel.onEvent(LibraryUiEvent.SelectSort(sort)) },
+                            label = {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = sort.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = if (uiState.sortAscending) {
+                                                    Icons.Default.ArrowUpward
+                                                } else {
+                                                    Icons.Default.ArrowDownward
+                                                },
+                                                contentDescription = if (uiState.sortAscending) {
+                                                    "Ascending"
+                                                } else {
+                                                    "Descending"
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -767,13 +801,8 @@ fun LibraryScreen(
 
     if (uiState.showFilterSheet) {
         LibraryFilterBottomSheet(
-            selectedSort = uiState.selectedSort,
-            sortAscending = uiState.sortAscending,
-            sortDirectionLabel = uiState.sortDirectionLabel,
             availableTags = uiState.availableLibraryTags,
             selectedTags = uiState.selectedTags,
-            onSelectSort = { viewModel.onEvent(LibraryUiEvent.SelectSort(it)) },
-            onToggleSortDirection = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) },
             onToggleTag = { viewModel.onEvent(LibraryUiEvent.ToggleTag(it)) },
             onClearTags = { viewModel.onEvent(LibraryUiEvent.ClearTags) },
             onDismiss = { viewModel.onEvent(LibraryUiEvent.DismissFilterSheet) }
@@ -1297,13 +1326,8 @@ private fun InstalledGamesList(
 )
 @Composable
 private fun LibraryFilterBottomSheet(
-    selectedSort: LibrarySort,
-    sortAscending: Boolean,
-    sortDirectionLabel: String,
     availableTags: List<String>,
     selectedTags: List<String>,
-    onSelectSort: (LibrarySort) -> Unit,
-    onToggleSortDirection: () -> Unit,
     onToggleTag: (String) -> Unit,
     onClearTags: () -> Unit,
     onDismiss: () -> Unit
@@ -1366,57 +1390,6 @@ private fun LibraryFilterBottomSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Sort by",
-                    style = MaterialTheme.typography.titleLargeEmphasized
-                )
-                TextButton(onClick = onToggleSortDirection) {
-                    Icon(
-                        imageVector = if (sortAscending) {
-                            Icons.Default.ArrowUpward
-                        } else {
-                            Icons.Default.ArrowDownward
-                        },
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(sortDirectionLabel)
-                }
-            }
-
-            val sortOptions = LibrarySort.entries
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-            ) {
-                sortOptions.forEachIndexed { index, sort ->
-                    val shapes = when (index) {
-                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                        sortOptions.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                    }
-                    ToggleButton(
-                        checked = selectedSort == sort,
-                        onCheckedChange = { onSelectSort(sort) },
-                        shapes = shapes,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(sort.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 2.dp)
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

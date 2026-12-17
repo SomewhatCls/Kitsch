@@ -75,16 +75,6 @@ data class LibraryUiState(
     val isSelectionMode: Boolean
         get() = selectedPackageNames.isNotEmpty()
 
-    val hasActiveFilterOrSort: Boolean
-        get() = selectedTags.isNotEmpty() || selectedSort != LibrarySort.RECENT || sortAscending
-
-    val sortDirectionLabel: String
-        get() = when (selectedSort) {
-            LibrarySort.RECENT -> if (sortAscending) "Oldest" else "Newest"
-            LibrarySort.NAME -> if (sortAscending) "A–Z" else "Z–A"
-            LibrarySort.SIZE -> if (sortAscending) "Smallest" else "Largest"
-        }
-
     val selectedStorageBytes: Long
         get() = installedGames
             .asSequence()
@@ -263,10 +253,15 @@ class LibraryViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             userPreferencesStore.preferences.collect { prefs ->
+                val persistedSort = LibrarySort.entries
+                    .firstOrNull { it.name == prefs.librarySort }
+                    ?: LibrarySort.RECENT
                 _uiState.update {
                     it.copy(
                         expandedLibraryView = !prefs.compactLibraryView,
-                        enableLibraryCardRecoloring = prefs.enableLibraryCardRecoloring
+                        enableLibraryCardRecoloring = prefs.enableLibraryCardRecoloring,
+                        selectedSort = persistedSort,
+                        sortAscending = prefs.librarySortAscending
                     )
                 }
                 if (prefs.enableLibraryCardRecoloring) {
@@ -376,20 +371,29 @@ class LibraryViewModel @Inject constructor(
                 _uiState.update { it.copy(searchQuery = event.query) }
             }
             is LibraryUiEvent.SelectSort -> {
-                _uiState.update { state ->
-                    if (state.selectedSort == event.sort) {
-                        state.copy(sortAscending = !state.sortAscending)
-                    } else {
-                        val defaultAscending = event.sort == LibrarySort.NAME
-                        state.copy(
-                            selectedSort = event.sort,
-                            sortAscending = defaultAscending
-                        )
-                    }
+                val current = _uiState.value
+                val nextAscending = if (current.selectedSort == event.sort) {
+                    !current.sortAscending
+                } else {
+                    event.sort == LibrarySort.NAME
+                }
+                _uiState.update {
+                    it.copy(
+                        selectedSort = event.sort,
+                        sortAscending = nextAscending
+                    )
+                }
+                viewModelScope.launch {
+                    userPreferencesStore.setLibrarySort(event.sort.name, nextAscending)
                 }
             }
             LibraryUiEvent.ToggleSortDirection -> {
-                _uiState.update { it.copy(sortAscending = !it.sortAscending) }
+                val current = _uiState.value
+                val nextAscending = !current.sortAscending
+                _uiState.update { it.copy(sortAscending = nextAscending) }
+                viewModelScope.launch {
+                    userPreferencesStore.setLibrarySort(current.selectedSort.name, nextAscending)
+                }
             }
             is LibraryUiEvent.ToggleTag -> {
                 val normalized = event.tag
