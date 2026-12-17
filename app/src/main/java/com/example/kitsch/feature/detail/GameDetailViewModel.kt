@@ -315,7 +315,8 @@ class GameDetailViewModel @Inject constructor(
                 totalBytes = it.totalBytes,
                 apkFilePath = it.apkFilePath,
                 apkFileExists = !it.apkFilePath.isNullOrBlank() && File(it.apkFilePath).exists(),
-                uploadId = it.uploadId
+                uploadId = it.uploadId,
+                buildId = it.buildId
             )
         }
         val priceLabel = if (detail.isFree) {

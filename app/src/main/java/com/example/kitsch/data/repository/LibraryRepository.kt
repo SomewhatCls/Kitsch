@@ -28,6 +28,12 @@ data class OwnedGamesSnapshot(
     val normalizedUrls: Set<String> = emptySet()
 )
 
+data class AvailableGameUpdate(
+    val gameId: Long,
+    val upload: GameUpload?,
+    val downloadKeyId: Long?
+)
+
 @Singleton
 class LibraryRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -193,23 +199,40 @@ class LibraryRepository @Inject constructor(
     suspend fun checkForGameUpdate(
         installed: InstalledGameItem,
         isAuthenticated: Boolean
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (checkWharfUpdate(installed)) {
-            return@withContext true
-        }
+    ): AvailableGameUpdate? = withContext(Dispatchers.IO) {
+        val wharfHasUpdate = checkWharfUpdate(installed)
         if (!isAuthenticated || installed.gameId <= 0L) {
-            return@withContext false
+            return@withContext if (wharfHasUpdate) {
+                AvailableGameUpdate(
+                    gameId = installed.gameId,
+                    upload = null,
+                    downloadKeyId = null
+                )
+            } else {
+                null
+            }
         }
+        val downloadKeyId = getCachedDownloadKeyId(installed.gameId)
         val uploads = fetchAndroidUploads(
             gameId = installed.gameId,
-            downloadKeyId = getCachedDownloadKeyId(installed.gameId)
-        ).getOrNull() ?: return@withContext false
-        val preferred = uploads.firstOrNull() ?: return@withContext false
-        val remoteBuildId = preferred.buildId
-        when {
+            downloadKeyId = downloadKeyId
+        ).getOrNull()
+        val preferred = uploads?.firstOrNull()
+        val remoteBuildId = preferred?.buildId
+        val hasApiUpdate = when {
+            preferred == null -> false
             remoteBuildId != null && installed.buildId != null -> remoteBuildId > installed.buildId
             installed.uploadId > 0L -> preferred.id != installed.uploadId
             else -> false
+        }
+        if (hasApiUpdate || wharfHasUpdate) {
+            AvailableGameUpdate(
+                gameId = installed.gameId,
+                upload = preferred,
+                downloadKeyId = downloadKeyId
+            )
+        } else {
+            null
         }
     }
 

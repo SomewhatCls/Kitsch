@@ -5,9 +5,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -41,10 +44,13 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
@@ -56,12 +62,14 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -73,6 +81,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -88,7 +97,10 @@ import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -96,7 +108,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.example.kitsch.core.database.DownloadTaskEntity
 import com.example.kitsch.core.designsystem.SmoothCollapsingTopAppBar
+import com.example.kitsch.data.repository.AvailableGameUpdate
 import com.example.kitsch.domain.model.GameSummary
 import com.example.kitsch.domain.model.InstalledGameItem
 
@@ -105,6 +119,7 @@ import com.example.kitsch.domain.model.InstalledGameItem
 fun LibraryScreen(
     onGameClick: (gameUrl: String, gameId: Long, title: String, coverUrl: String?) -> Unit,
     onLaunchPackage: (String) -> Unit,
+    onRequestUnknownSources: () -> Unit = {},
     onNavigateToAuth: () -> Unit,
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
@@ -187,12 +202,26 @@ fun LibraryScreen(
         viewModel.onEvent(LibraryUiEvent.ClearSelection)
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                LibraryEffect.RequestUnknownSourcesPermission -> onRequestUnknownSources()
+                LibraryEffect.NavigateToAuth -> onNavigateToAuth()
+            }
+        }
+    }
+
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
         if (!msg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(msg)
             viewModel.onEvent(LibraryUiEvent.ClearSnackbar)
         }
+    }
+
+    val pendingUpdateCount = uiState.availableUpdates.count { (gameId, _) ->
+        val task = uiState.activeUpdateTasks[gameId]
+        task == null || task.status == "COMPLETED"
     }
 
     Scaffold(
@@ -208,9 +237,25 @@ fun LibraryScreen(
                 exit = scaleOut() + fadeOut()
             ) {
                 ExtendedFloatingActionButton(
-                    onClick = { viewModel.onEvent(LibraryUiEvent.CheckUpdates) },
+                    onClick = {
+                        if (pendingUpdateCount > 0) {
+                            viewModel.onEvent(LibraryUiEvent.UpdateAll)
+                        } else {
+                            viewModel.onEvent(LibraryUiEvent.CheckUpdates)
+                        }
+                    },
                     icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
-                    text = { Text("Check updates") }
+                    text = {
+                        Text(
+                            if (pendingUpdateCount > 1) {
+                                "Update all ($pendingUpdateCount)"
+                            } else if (pendingUpdateCount == 1) {
+                                "Update (1)"
+                            } else {
+                                "Check updates"
+                            }
+                        )
+                    }
                 )
             }
         },
@@ -356,7 +401,8 @@ fun LibraryScreen(
                                         LibraryTab.INSTALLED -> {
                                             InstalledGamesList(
                                                 games = uiState.installedGames,
-                                                updateGameIds = uiState.updateGameIds,
+                                                availableUpdates = uiState.availableUpdates,
+                                                activeUpdateTasks = uiState.activeUpdateTasks,
                                                 selectedPackageNames = uiState.selectedPackageNames,
                                                 listState = installedListState,
                                                 onGameClick = { g ->
@@ -365,7 +411,13 @@ fun LibraryScreen(
                                                 onToggleSelect = { pkg ->
                                                     viewModel.onEvent(LibraryUiEvent.ToggleSelectPackage(pkg))
                                                 },
-                                                onLaunchPackage = onLaunchPackage
+                                                onLaunchPackage = onLaunchPackage,
+                                                onUpdateGame = { g ->
+                                                    viewModel.onEvent(LibraryUiEvent.UpdateGame(g))
+                                                },
+                                                onInstallTask = { task ->
+                                                    viewModel.onEvent(LibraryUiEvent.InstallUpdateTask(task))
+                                                }
                                             )
                                         }
                                         LibraryTab.OWNED -> {
@@ -482,6 +534,31 @@ fun LibraryScreen(
             }
         }
     }
+
+    val pendingExternal = uiState.pendingExternalUpdate
+    if (pendingExternal != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.onEvent(LibraryUiEvent.DismissExternalUpdate) },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null) },
+            title = { Text("External download") },
+            text = {
+                Text(
+                    "The update for ${pendingExternal.game.title} is hosted outside itch.io. " +
+                        "Only continue if you trust the developer."
+                )
+            },
+            confirmButton = {
+                Button(onClick = { viewModel.onEvent(LibraryUiEvent.ConfirmExternalUpdate) }) {
+                    Text("Update anyway")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.onEvent(LibraryUiEvent.DismissExternalUpdate) }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -581,16 +658,19 @@ private fun GameListContent(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun InstalledGamesList(
     games: List<InstalledGameItem>,
-    updateGameIds: Set<Long>,
+    availableUpdates: Map<Long, AvailableGameUpdate>,
+    activeUpdateTasks: Map<Long, DownloadTaskEntity>,
     selectedPackageNames: Set<String>,
     listState: LazyListState = rememberLazyListState(),
     onGameClick: (InstalledGameItem) -> Unit,
     onToggleSelect: (String) -> Unit,
-    onLaunchPackage: (String) -> Unit
+    onLaunchPackage: (String) -> Unit,
+    onUpdateGame: (InstalledGameItem) -> Unit,
+    onInstallTask: (DownloadTaskEntity) -> Unit
 ) {
     if (games.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -613,7 +693,27 @@ private fun InstalledGamesList(
         modifier = Modifier.fillMaxSize()
     ) {
         items(games, key = { it.gameId }) { game ->
-            val hasUpdate = game.gameId in updateGameIds
+            val hasUpdate = game.gameId in availableUpdates
+            val activeTask = activeUpdateTasks[game.gameId]
+            val isUpdating = activeTask != null && activeTask.status in setOf(
+                "QUEUED",
+                "RESOLVING",
+                "DOWNLOADING",
+                "UNPACKING",
+                "INSTALLING"
+            )
+            val readyApkExists by produceState(
+                initialValue = false,
+                key1 = activeTask?.apkFilePath,
+                key2 = activeTask?.status
+            ) {
+                val path = activeTask?.apkFilePath
+                value = if (activeTask?.status != "COMPLETED" || path.isNullOrBlank()) {
+                    false
+                } else {
+                    withContext(Dispatchers.IO) { File(path).exists() }
+                }
+            }
             val isSelected = game.packageName in selectedPackageNames
             Card(
                 shape = RoundedCornerShape(24.dp),
@@ -646,70 +746,137 @@ private fun InstalledGamesList(
                         }
                     )
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AsyncImage(
-                        model = game.coverUrl,
-                        contentDescription = game.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(76.dp, 58.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = game.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        AsyncImage(
+                            model = game.coverUrl,
+                            contentDescription = game.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(76.dp, 58.dp)
+                                .clip(RoundedCornerShape(14.dp))
                         )
-                        Text(
-                            text = game.installedVersion?.let { "v$it" } ?: game.packageName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (hasUpdate) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = "Update available",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = game.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = game.installedVersion?.let { "v$it" } ?: game.packageName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (hasUpdate && !isUpdating && !readyApkExists) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Update available",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (isSelectionMode) {
+                            Icon(
+                                imageVector = if (isSelected) {
+                                    Icons.Default.CheckCircle
+                                } else {
+                                    Icons.Default.RadioButtonUnchecked
+                                },
+                                contentDescription = if (isSelected) "Selected" else "Not selected",
+                                tint = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        } else if (isUpdating) {
+                            // Progress indicator shown below the row
+                        } else if (readyApkExists && activeTask != null) {
+                            Button(onClick = { onInstallTask(activeTask) }) {
+                                Icon(
+                                    Icons.Default.InstallMobile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                                Text("Install")
+                            }
+                        } else if (hasUpdate) {
+                            Button(onClick = { onUpdateGame(game) }) {
+                                Icon(
+                                    Icons.Default.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text("Update")
+                            }
+                        } else {
+                            FilledTonalButton(onClick = { onLaunchPackage(game.packageName) }) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text("Play")
                             }
                         }
                     }
-                    if (isSelectionMode) {
-                        Icon(
-                            imageVector = if (isSelected) {
-                                Icons.Default.CheckCircle
-                            } else {
-                                Icons.Default.RadioButtonUnchecked
-                            },
-                            contentDescription = if (isSelected) "Selected" else "Not selected",
-                            tint = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+
+                    if (isUpdating) {
+                        if (activeTask.status == "DOWNLOADING" && activeTask.totalBytes > 0L) {
+                            val progress = (activeTask.bytesDownloaded.toFloat() / activeTask.totalBytes.toFloat())
+                                .coerceIn(0f, 1f)
+                            val smoothProgress by animateFloatAsState(
+                                targetValue = progress,
+                                animationSpec = tween(durationMillis = 450, easing = LinearEasing),
+                                label = "libraryUpdateProgress"
+                            )
+                            LinearWavyProgressIndicator(
+                                progress = { smoothProgress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Updating · ${formatLibraryMb(activeTask.bytesDownloaded)} / ${formatLibraryMb(activeTask.totalBytes)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            val statusLabel = when (activeTask.status) {
+                                "UNPACKING" -> "Unpacking update..."
+                                "INSTALLING" -> "Preparing install..."
+                                "RESOLVING" -> "Starting update..."
+                                else -> "Queued..."
                             }
-                        )
-                    } else {
-                        FilledTonalButton(onClick = { onLaunchPackage(game.packageName) }) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("Play")
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun formatLibraryMb(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return "${"%.1f".format(mb)} MB"
 }

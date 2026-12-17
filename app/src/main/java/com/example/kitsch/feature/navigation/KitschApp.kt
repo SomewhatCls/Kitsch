@@ -273,6 +273,7 @@ fun KitschApp(
                                 )
                             },
                             onLaunchPackage = launchPackage,
+                            onRequestUnknownSources = openUnknownSourcesSettings,
                             onNavigateToAuth = { topLevelBackStack.selectTopLevel(KitschNavKey.Settings) }
                         )
                     }

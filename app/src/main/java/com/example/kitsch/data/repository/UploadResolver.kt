@@ -12,7 +12,8 @@ data class ActiveDownloadSnapshot(
     val totalBytes: Long,
     val apkFilePath: String?,
     val apkFileExists: Boolean,
-    val uploadId: Long
+    val uploadId: Long,
+    val buildId: Long? = null
 )
 
 data class InstalledSnapshot(
@@ -101,12 +102,15 @@ class UploadResolver @Inject constructor() {
         val preferredUpload = androidUploads.firstOrNull()
 
         // 2. Completed APK sitting on disk ready to install
+        val isNewerDownloadedBuild = activeDownload?.buildId != null &&
+            installed?.buildId != null &&
+            activeDownload.buildId > installed.buildId
         if (activeDownload != null &&
             activeDownload.status == "COMPLETED" &&
             activeDownload.apkFileExists &&
             !activeDownload.apkFilePath.isNullOrBlank() &&
             preferredUpload != null &&
-            (installed == null || !installed.isPresentOnDevice || installed.uploadId != activeDownload.uploadId)
+            (installed == null || !installed.isPresentOnDevice || installed.uploadId != activeDownload.uploadId || isNewerDownloadedBuild)
         ) {
             return InstallState.ReadyToInstall(
                 upload = preferredUpload,
