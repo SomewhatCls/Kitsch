@@ -1,7 +1,33 @@
 package com.example.kitsch.data.api
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonTransformingSerializer
+
+/**
+ * itch.io's Lua/Lapis backend serializes empty tables as `{}` instead of `[]`.
+ * This serializer transparently maps any JSON object (such as `{}`) to an empty JSON array.
+ */
+open class LenientListSerializer<T>(
+    elementSerializer: KSerializer<T>
+) : JsonTransformingSerializer<List<T>>(ListSerializer(elementSerializer)) {
+    override fun transformDeserialize(element: JsonElement): JsonElement {
+        return if (element is JsonObject) JsonArray(emptyList()) else element
+    }
+}
+
+private object OwnedKeyListSerializer : LenientListSerializer<OwnedKeyDto>(OwnedKeyDto.serializer())
+private object CollectionListSerializer : LenientListSerializer<ItchCollectionDto>(ItchCollectionDto.serializer())
+private object CollectionGameListSerializer : LenientListSerializer<CollectionGameEntryDto>(CollectionGameEntryDto.serializer())
+private object GameListSerializer : LenientListSerializer<ItchGameDto>(ItchGameDto.serializer())
+private object UploadListSerializer : LenientListSerializer<ItchUploadDto>(ItchUploadDto.serializer())
+private object StringListSerializer : LenientListSerializer<String>(String.serializer())
 
 @Serializable
 data class OAuthTokenResponse(
@@ -31,6 +57,7 @@ data class ItchUserDto(
 
 @Serializable
 data class OwnedKeysResponse(
+    @Serializable(with = OwnedKeyListSerializer::class)
     @SerialName("owned_keys") val ownedKeys: List<OwnedKeyDto> = emptyList(),
     @SerialName("page") val page: Int = 1,
     @SerialName("per_page") val perPage: Int = 50,
@@ -48,6 +75,7 @@ data class OwnedKeyDto(
 
 @Serializable
 data class CollectionsResponse(
+    @Serializable(with = CollectionListSerializer::class)
     @SerialName("collections") val collections: List<ItchCollectionDto> = emptyList(),
     @SerialName("errors") val errors: List<String>? = null
 )
@@ -63,6 +91,7 @@ data class ItchCollectionDto(
 
 @Serializable
 data class CollectionGamesResponse(
+    @Serializable(with = CollectionGameListSerializer::class)
     @SerialName("collection_games") val collectionGames: List<CollectionGameEntryDto> = emptyList(),
     @SerialName("page") val page: Int = 1,
     @SerialName("per_page") val perPage: Int = 50,
@@ -77,6 +106,7 @@ data class CollectionGameEntryDto(
 
 @Serializable
 data class SearchGamesResponse(
+    @Serializable(with = GameListSerializer::class)
     @SerialName("games") val games: List<ItchGameDto> = emptyList(),
     @SerialName("page") val page: Int = 1,
     @SerialName("per_page") val perPage: Int = 30,
@@ -98,6 +128,7 @@ data class ItchGameDto(
 
 @Serializable
 data class GameUploadsResponse(
+    @Serializable(with = UploadListSerializer::class)
     @SerialName("uploads") val uploads: List<ItchUploadDto> = emptyList(),
     @SerialName("errors") val errors: List<String>? = null
 )
@@ -110,6 +141,10 @@ data class ItchUploadDto(
     @SerialName("display_name") val displayName: String? = null,
     @SerialName("size") val size: Long = 0L,
     @SerialName("p_android") val pAndroid: Boolean = false,
+    @Serializable(with = StringListSerializer::class)
+    @SerialName("traits") val traits: List<String> = emptyList(),
+    @SerialName("storage") val storage: String? = null,
+    @SerialName("demo") val demo: Boolean = false,
     @SerialName("channel_name") val channelName: String? = null,
     @SerialName("build_id") val buildId: Long? = null,
     @SerialName("build") val build: ItchBuildDto? = null,

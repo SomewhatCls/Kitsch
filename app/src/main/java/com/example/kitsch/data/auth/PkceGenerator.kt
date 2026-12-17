@@ -15,7 +15,7 @@ data class PkceSession(
 object PkceGenerator {
 
     const val OAUTH_AUTHORIZE_URL = "https://itch.io/user/oauth"
-    const val OAUTH_SCOPES = "profile:me profile:owned profile:collections collection:edit game:view:uploads"
+    const val OAUTH_SCOPES = "profile:me profile:owned profile:collections collection:view collection:edit game:view:uploads"
     const val CODE_CHALLENGE_METHOD = "S256"
 
     private val secureRandom = SecureRandom()

@@ -29,6 +29,8 @@ class LibraryRepository @Inject constructor(
     private val rssCatalogParser: RssCatalogParser
 ) {
     private val ownedKeyByGameId = ConcurrentHashMap<Long, Long>()
+    @Volatile
+    private var ownedKeysLoaded: Boolean = false
 
     fun observeInstalledGames(): Flow<List<InstalledGameItem>> {
         return installedGameDao.observeAll().map { entities ->
@@ -72,6 +74,10 @@ class LibraryRepository @Inject constructor(
     suspend fun fetchOwnedGames(page: Int = 1): Result<List<OwnedGameItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val response = apiService.getOwnedKeys(page = page)
+            if (!response.errors.isNullOrEmpty()) {
+                error(response.errors.joinToString(", "))
+            }
+            ownedKeysLoaded = true
             response.ownedKeys.mapNotNull { key ->
                 val gameDto = key.game ?: return@mapNotNull null
                 ownedKeyByGameId[gameDto.id] = key.id
@@ -83,11 +89,25 @@ class LibraryRepository @Inject constructor(
         }
     }
 
+    suspend fun ensureOwnedKeysLoaded() {
+        if (!ownedKeysLoaded) {
+            fetchOwnedGames()
+        }
+    }
+
+    fun clearOwnedKeysCache() {
+        ownedKeysLoaded = false
+        ownedKeyByGameId.clear()
+    }
+
     fun getCachedDownloadKeyId(gameId: Long): Long? = ownedKeyByGameId[gameId]
 
     suspend fun fetchCollections(): Result<List<CollectionSummary>> = withContext(Dispatchers.IO) {
         runCatching {
             val response = apiService.getCollections()
+            if (!response.errors.isNullOrEmpty()) {
+                error(response.errors.joinToString(", "))
+            }
             response.collections.map {
                 CollectionSummary(
                     id = it.id,
@@ -102,6 +122,9 @@ class LibraryRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             runCatching {
                 val response = apiService.getCollectionGames(collectionId = collectionId, page = page)
+                if (!response.errors.isNullOrEmpty()) {
+                    error(response.errors.joinToString(", "))
+                }
                 response.collectionGames.mapNotNull { it.game?.toGameSummary() }
             }
         }
@@ -109,7 +132,10 @@ class LibraryRepository @Inject constructor(
     suspend fun addGameToCollection(collectionId: Long, gameId: Long): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                apiService.addGameToCollection(collectionId = collectionId, gameId = gameId)
+                val response = apiService.addGameToCollection(collectionId = collectionId, gameId = gameId)
+                if (!response.errors.isNullOrEmpty()) {
+                    error(response.errors.joinToString(", "))
+                }
                 Unit
             }
         }
@@ -118,6 +144,9 @@ class LibraryRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             runCatching {
                 val response = apiService.getGameUploads(gameId = gameId, downloadKeyId = downloadKeyId)
+                if (!response.errors.isNullOrEmpty()) {
+                    error(response.errors.joinToString(", "))
+                }
                 uploadResolver.filterAndroidApkUploads(response.uploads)
             }
         }

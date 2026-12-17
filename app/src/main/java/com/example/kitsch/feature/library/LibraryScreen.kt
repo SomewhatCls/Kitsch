@@ -192,6 +192,24 @@ fun LibraryScreen(
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 ContainedLoadingIndicator()
                             }
+                        } else if (uiState.errorMessage != null && uiState.collections.isEmpty()) {
+                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.errorMessage ?: "Could not load collections.",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    FilledTonalButton(
+                                        onClick = { viewModel.onEvent(LibraryUiEvent.Refresh) }
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                }
+                            }
                         } else if (uiState.collections.isEmpty()) {
                             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                                 Text(

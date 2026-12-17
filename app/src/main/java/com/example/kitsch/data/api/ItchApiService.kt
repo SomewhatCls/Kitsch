@@ -30,7 +30,7 @@ interface ItchApiService {
     @GET("profile/collections")
     suspend fun getCollections(): CollectionsResponse
 
-    @GET("collections/{collectionId}/games")
+    @GET("collections/{collectionId}/collection-games")
     suspend fun getCollectionGames(
         @Path("collectionId") collectionId: Long,
         @Query("page") page: Int = 1
