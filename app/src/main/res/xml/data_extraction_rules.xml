@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="datastore/kitsch_auth_tokens.enc" />
+        <exclude domain="sharedpref" path="kitsch_oauth_keyset_prefs.xml" />
+        <exclude domain="file" path="apks/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="datastore/kitsch_auth_tokens.enc" />
+        <exclude domain="sharedpref" path="kitsch_oauth_keyset_prefs.xml" />
+        <exclude domain="file" path="apks/" />
+    </device-transfer>
+</data-extraction-rules>

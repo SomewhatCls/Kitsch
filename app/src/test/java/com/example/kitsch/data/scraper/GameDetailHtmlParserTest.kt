@@ -1,0 +1,242 @@
+package com.example.kitsch.data.scraper
+
+import com.example.kitsch.domain.model.DescriptionBlock
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GameDetailHtmlParserTest {
+
+    private val parser = GameDetailHtmlParser(
+        Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
+    )
+
+    @Test
+    fun `parses free game HTML fixture without offers in JSON-LD`() {
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta name="itch:path" content="games/98765" />
+                <meta property="og:image" content="https://img.itch.zone/free-cover.png" />
+                <script type="application/ld+json">
+                {
+                  "@context": "https://schema.org",
+                  "@type": "Product",
+                  "name": "Shattered Pixel Dungeon",
+                  "description": "An open-source roguelike RPG for Android.",
+                  "image": "https://img.itch.zone/free-cover.png"
+                }
+                </script>
+            </head>
+            <body>
+                <h1 class="game_title">Shattered Pixel Dungeon</h1>
+                <div class="formatted_description">
+                    <p>Explore procedural dungeons with four distinct hero classes.</p>
+                </div>
+                <div class="screenshot_list">
+                    <a href="https://img.itch.zone/shot1.png"><img src="https://img.itch.zone/shot1-thumb.png"/></a>
+                    <a href="https://img.itch.zone/shot2.png"><img src="https://img.itch.zone/shot2-thumb.png"/></a>
+                </div>
+                <div class="game_info_panel_widget">
+                    <table>
+                        <tr><td>Status</td><td><a href="/games/released">Released</a></td></tr>
+                        <tr><td>Platforms</td><td><a href="/games/platform-android">Android</a>, <a href="/games/platform-linux">Linux</a></td></tr>
+                        <tr><td>Author</td><td><a href="https://shatteredpixel.itch.io">00-Evan</a></td></tr>
+                        <tr><td>Genre</td><td><a href="/games/genre-rpg">Role Playing</a></td></tr>
+                        <tr><td>Tags</td><td>
+                            <a href="https://itch.io/games/tag-roguelike">Roguelike</a>,
+                            <a href="https://itch.io/games/tag-pixel-art">Pixel Art</a>,
+                            <a href="https://itch.io/games/tag-open-source">Open Source</a>
+                        </td></tr>
+                    </table>
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val detail = parser.parse(
+            html = html,
+            canonicalUrl = "https://shatteredpixel.itch.io/shattered-pixel-dungeon",
+            nowMillis = 1000L
+        )
+
+        assertEquals(98765L, detail.gameId)
+        assertEquals("Shattered Pixel Dungeon", detail.title)
+        assertEquals("00-Evan", detail.author)
+        assertTrue(detail.isFree)
+        assertNull(detail.priceAmount)
+        assertNull(detail.ratingValue)
+        assertEquals("Released", detail.status)
+        assertEquals("Role Playing", detail.genre)
+        assertEquals(listOf("roguelike", "pixel-art", "open-source"), detail.tags)
+        assertEquals(listOf("Android", "Linux"), detail.platforms)
+        assertEquals(listOf("https://img.itch.zone/shot1.png", "https://img.itch.zone/shot2.png"), detail.screenshots)
+    }
+
+    @Test
+    fun `parses paid game HTML fixture with offers and aggregateRating`() {
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta name="itch:path" content="games/442211" />
+                <script type="application/ld+json">
+                {
+                  "@context": "https://schema.org",
+                  "@type": "Product",
+                  "name": "Neon Circuit",
+                  "description": "High-speed arcade action.",
+                  "image": "https://img.itch.zone/neon-cover.png",
+                  "offers": {
+                    "@type": "Offer",
+                    "price": "4.99",
+                    "priceCurrency": "USD"
+                  },
+                  "aggregateRating": {
+                    "@type": "AggregateRating",
+                    "ratingValue": "4.8",
+                    "ratingCount": "312"
+                  }
+                }
+                </script>
+            </head>
+            <body>
+                <div class="game_info_panel_widget">
+                    <table>
+                        <tr><td>Author</td><td><a href="https://synthdev.itch.io">SynthDev</a></td></tr>
+                        <tr><td>Genre</td><td><a href="/games/genre-action">Action</a></td></tr>
+                        <tr><td>Tags</td><td><a href="/games/tag-arcade">Arcade</a></td></tr>
+                    </table>
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val detail = parser.parse(
+            html = html,
+            canonicalUrl = "https://synthdev.itch.io/neon-circuit",
+            nowMillis = 2000L
+        )
+
+        assertEquals(442211L, detail.gameId)
+        assertEquals("Neon Circuit", detail.title)
+        assertFalse(detail.isFree)
+        assertEquals(4.99, detail.priceAmount!!, 0.001)
+        assertEquals("USD", detail.priceCurrency)
+        assertEquals(4.8, detail.ratingValue!!, 0.001)
+        assertEquals(312, detail.ratingCount)
+        assertEquals("Action", detail.genre)
+        assertEquals(listOf("arcade"), detail.tags)
+        assertEquals(listOf("https://img.itch.zone/neon-cover.png"), detail.screenshots)
+    }
+
+    @Test
+    fun `parses heavily themed custom page without JSON-LD gracefully`() {
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta property="og:title" content="&#x200B;Cryptic Void" />
+                <meta property="og:description" content="A weird atmospheric indie experiment." />
+                <meta property="og:image" content="https://img.itch.zone/void-og.png" />
+                <script type="application/ld+json">{ invalid json here</script>
+            </head>
+            <body class="custom_theme_layout" data-game_id="777001">
+                <div class="custom_wrapper">
+                    <div class="screenshot_list">
+                        <img data-lazy_src="https://img.itch.zone/void-1.png" />
+                    </div>
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val detail = parser.parse(
+            html = html,
+            canonicalUrl = "https://voidmaker.itch.io/cryptic-void",
+            nowMillis = 3000L
+        )
+
+        assertEquals(777001L, detail.gameId)
+        assertEquals("Cryptic Void", detail.title)
+        assertEquals("voidmaker", detail.author)
+        assertTrue(detail.isFree)
+        assertEquals("A weird atmospheric indie experiment.", detail.description)
+        assertEquals(listOf("https://img.itch.zone/void-1.png"), detail.screenshots)
+        assertTrue(detail.tags.isEmpty())
+    }
+
+    @Test
+    fun `parses formatted description blocks with inline images and itch custom theme colors`() {
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <style id="game_theme" type="text/css">
+                    :root {
+                        --itchio_bg_color: #140c1c;
+                        --itchio_body_color: rgb(32, 20, 42);
+                        --itchio_text_color: #f4eef8;
+                        --itchio_link_color: #ff5c8a;
+                        --itchio_button_color: #e6396b;
+                    }
+                </style>
+            </head>
+            <body>
+                <h1 class="game_title">Crimson Manor</h1>
+                <div class="formatted_description">
+                    <h2>Story</h2>
+                    <p>Welcome to <strong>Crimson Manor</strong>, an <em>atmospheric</em> visual novel.</p>
+                    <p><img src="https://img.itch.zone/inline-banner.png" alt="Banner" /></p>
+                    <ul>
+                        <li>Branching choices with <a href="https://example.com/guide">full guide</a></li>
+                        <li>Original soundtrack</li>
+                    </ul>
+                    <blockquote>Enter if you dare.</blockquote>
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val detail = parser.parse(
+            html = html,
+            canonicalUrl = "https://gothdev.itch.io/crimson-manor",
+            nowMillis = 4000L
+        )
+
+        // Verify custom theme colors
+        assertEquals("#140c1c", detail.pageTheme?.backgroundColorHex)
+        assertEquals("#20142a", detail.pageTheme?.surfaceColorHex)
+        assertEquals("#f4eef8", detail.pageTheme?.textColorHex)
+        assertEquals("#e6396b", detail.pageTheme?.accentColorHex)
+
+        // Verify structured description blocks in order
+        assertEquals(5, detail.descriptionBlocks.size)
+        assertTrue(detail.descriptionBlocks[0] is DescriptionBlock.Heading)
+        val heading = detail.descriptionBlocks[0] as DescriptionBlock.Heading
+        assertEquals(2, heading.level)
+        assertEquals("Story", heading.runs.joinToString("") { it.text })
+
+        val para = detail.descriptionBlocks[1] as DescriptionBlock.Paragraph
+        assertTrue(para.runs.any { it.text == "Crimson Manor" && it.bold })
+        assertTrue(para.runs.any { it.text == "atmospheric" && it.italic })
+
+        val img = detail.descriptionBlocks[2] as DescriptionBlock.InlineImage
+        assertEquals("https://img.itch.zone/inline-banner.png", img.url)
+        assertEquals("Banner", img.alt)
+
+        val bullets = detail.descriptionBlocks[3] as DescriptionBlock.BulletList
+        assertEquals(2, bullets.items.size)
+        assertTrue(bullets.items[0].any { it.linkUrl == "https://example.com/guide" })
+
+        val quote = detail.descriptionBlocks[4] as DescriptionBlock.Quote
+        assertEquals("Enter if you dare.", quote.runs.joinToString("") { it.text })
+    }
+}

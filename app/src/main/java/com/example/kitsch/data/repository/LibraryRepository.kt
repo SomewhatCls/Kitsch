@@ -1,0 +1,177 @@
+package com.example.kitsch.data.repository
+
+import android.content.Context
+import android.content.pm.PackageManager
+import com.example.kitsch.core.database.InstalledGameDao
+import com.example.kitsch.data.api.ItchApiService
+import com.example.kitsch.data.api.ItchGameDto
+import com.example.kitsch.data.scraper.RssCatalogParser
+import com.example.kitsch.domain.model.CollectionSummary
+import com.example.kitsch.domain.model.GameSummary
+import com.example.kitsch.domain.model.GameUpload
+import com.example.kitsch.domain.model.InstalledGameItem
+import com.example.kitsch.domain.model.OwnedGameItem
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class LibraryRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val apiService: ItchApiService,
+    private val installedGameDao: InstalledGameDao,
+    private val uploadResolver: UploadResolver,
+    private val rssCatalogParser: RssCatalogParser
+) {
+    private val ownedKeyByGameId = ConcurrentHashMap<Long, Long>()
+
+    fun observeInstalledGames(): Flow<List<InstalledGameItem>> {
+        return installedGameDao.observeAll().map { entities ->
+            entities.mapNotNull { entity ->
+                if (!isPackageInstalled(entity.packageName)) {
+                    null
+                } else {
+                    InstalledGameItem(
+                        gameId = entity.gameId,
+                        gameUrl = entity.gameUrl,
+                        title = entity.title,
+                        coverUrl = entity.coverUrl,
+                        packageName = entity.packageName,
+                        uploadId = entity.uploadId,
+                        buildId = entity.buildId,
+                        channelName = entity.channelName,
+                        installedVersion = entity.installedVersion
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun getInstalledSnapshot(gameId: Long, gameUrl: String): InstalledSnapshot? = withContext(Dispatchers.IO) {
+        val entity = (if (gameId > 0L) installedGameDao.getByGameId(gameId) else null)
+            ?: installedGameDao.getByGameUrl(gameUrl)
+            ?: return@withContext null
+        val present = isPackageInstalled(entity.packageName)
+        if (!present) {
+            installedGameDao.deleteByGameId(entity.gameId)
+        }
+        InstalledSnapshot(
+            packageName = entity.packageName,
+            uploadId = entity.uploadId,
+            buildId = entity.buildId,
+            installedVersion = entity.installedVersion,
+            isPresentOnDevice = present
+        )
+    }
+
+    suspend fun fetchOwnedGames(page: Int = 1): Result<List<OwnedGameItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val response = apiService.getOwnedKeys(page = page)
+            response.ownedKeys.mapNotNull { key ->
+                val gameDto = key.game ?: return@mapNotNull null
+                ownedKeyByGameId[gameDto.id] = key.id
+                OwnedGameItem(
+                    downloadKeyId = key.id,
+                    game = gameDto.toGameSummary()
+                )
+            }
+        }
+    }
+
+    fun getCachedDownloadKeyId(gameId: Long): Long? = ownedKeyByGameId[gameId]
+
+    suspend fun fetchCollections(): Result<List<CollectionSummary>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val response = apiService.getCollections()
+            response.collections.map {
+                CollectionSummary(
+                    id = it.id,
+                    title = it.title,
+                    gamesCount = it.gamesCount
+                )
+            }
+        }
+    }
+
+    suspend fun fetchCollectionGames(collectionId: Long, page: Int = 1): Result<List<GameSummary>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val response = apiService.getCollectionGames(collectionId = collectionId, page = page)
+                response.collectionGames.mapNotNull { it.game?.toGameSummary() }
+            }
+        }
+
+    suspend fun addGameToCollection(collectionId: Long, gameId: Long): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                apiService.addGameToCollection(collectionId = collectionId, gameId = gameId)
+                Unit
+            }
+        }
+
+    suspend fun fetchAndroidUploads(gameId: Long, downloadKeyId: Long? = null): Result<List<GameUpload>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val response = apiService.getGameUploads(gameId = gameId, downloadKeyId = downloadKeyId)
+                uploadResolver.filterAndroidApkUploads(response.uploads)
+            }
+        }
+
+    suspend fun checkWharfUpdate(installed: InstalledGameItem): Boolean = withContext(Dispatchers.IO) {
+        val channel = installed.channelName ?: return@withContext false
+        val target = extractWharfTarget(installed.gameUrl) ?: return@withContext false
+        runCatching {
+            val response = apiService.getWharfLatest(target = target, channelName = channel)
+            val latest = response.latest?.trim()
+            if (latest.isNullOrBlank()) {
+                false
+            } else {
+                val latestLong = latest.toLongOrNull()
+                if (latestLong != null && installed.buildId != null) {
+                    latestLong > installed.buildId
+                } else {
+                    installed.installedVersion != null && latest != installed.installedVersion
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    fun isPackageInstalled(packageName: String): Boolean {
+        return try {
+            context.packageManager.getPackageInfo(packageName, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+
+    private fun extractWharfTarget(gameUrl: String): String? {
+        val withoutScheme = gameUrl.substringAfter("://", "")
+        val host = withoutScheme.substringBefore("/")
+        val slug = withoutScheme.substringAfter("/", "").substringBefore("/").substringBefore("?")
+        if (!host.endsWith(".itch.io") || slug.isBlank()) return null
+        val author = host.removeSuffix(".itch.io")
+        return "$author/$slug"
+    }
+
+    private fun ItchGameDto.toGameSummary(): GameSummary {
+        val isFree = minPrice <= 0
+        val priceLabel = if (isFree) "Free" else "$${"%.2f".format(minPrice / 100.0)}"
+        return GameSummary(
+            id = id,
+            title = rssCatalogParser.sanitizeTitle(title),
+            author = user?.displayName?.takeIf { it.isNotBlank() } ?: user?.username.orEmpty(),
+            url = url,
+            coverUrl = coverUrl,
+            shortText = shortText,
+            priceLabel = priceLabel,
+            isFree = isFree,
+            isAndroid = pAndroid
+        )
+    }
+}

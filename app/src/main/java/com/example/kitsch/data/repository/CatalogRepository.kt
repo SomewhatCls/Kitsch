@@ -1,0 +1,139 @@
+package com.example.kitsch.data.repository
+
+import com.example.kitsch.data.api.ItchApiService
+import com.example.kitsch.data.auth.EncryptedAuthTokenStore
+import com.example.kitsch.data.scraper.RssCatalogParser
+import com.example.kitsch.domain.model.BrowseSort
+import com.example.kitsch.domain.model.GameSummary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.jsoup.Jsoup
+import java.net.URLEncoder
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class CatalogRepository @Inject constructor(
+    private val okHttpClient: OkHttpClient,
+    private val rssCatalogParser: RssCatalogParser,
+    private val apiService: ItchApiService,
+    private val tokenStore: EncryptedAuthTokenStore
+) {
+    suspend fun fetchBrowsePage(
+        sort: BrowseSort,
+        tagSlugs: List<String> = emptyList(),
+        page: Int = 1
+    ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = rssCatalogParser.buildFeedUrl(sort = sort, tagSlugs = tagSlugs, page = page)
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "application/rss+xml, application/xml, text/xml")
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    error("Failed to fetch catalog (HTTP ${response.code})")
+                }
+                val body = response.body.string()
+                rssCatalogParser.parseFeed(body)
+            }
+        }
+    }
+
+    suspend fun searchAndroidGames(
+        query: String,
+        page: Int = 1
+    ): Result<List<GameSummary>> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext Result.success(emptyList())
+        runCatching {
+            if (tokenStore.currentTokens.value.isAuthenticated) {
+                val apiResult = runCatching {
+                    val response = apiService.searchGames(query = trimmed, page = page)
+                    response.games
+                        .asSequence()
+                        .filter { it.pAndroid }
+                        .map { dto ->
+                            val isFree = dto.minPrice <= 0
+                            val priceLabel = if (isFree) "Free" else "$${"%.2f".format(dto.minPrice / 100.0)}"
+                            GameSummary(
+                                id = dto.id,
+                                title = rssCatalogParser.sanitizeTitle(dto.title),
+                                author = dto.user?.displayName?.takeIf { it.isNotBlank() }
+                                    ?: dto.user?.username.orEmpty(),
+                                url = dto.url,
+                                coverUrl = dto.coverUrl,
+                                shortText = dto.shortText,
+                                priceLabel = priceLabel,
+                                isFree = isFree,
+                                isAndroid = dto.pAndroid
+                            )
+                        }
+                        .toList()
+                }.getOrNull()
+
+                if (!apiResult.isNullOrEmpty()) {
+                    return@runCatching apiResult
+                }
+            }
+
+            // Public itch.io HTML search selecting [data-game_id]
+            // (never relies on attribute ordering between page 1 and pages 2+)
+            val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
+            val searchUrl = if (page > 1) {
+                "https://itch.io/search?q=$encodedQuery&type=games&page=$page"
+            } else {
+                "https://itch.io/search?q=$encodedQuery&type=games"
+            }
+            val request = Request.Builder()
+                .url(searchUrl)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    error("Search failed (HTTP ${response.code})")
+                }
+                val html = response.body.string()
+                val allCards = parseHtmlSearchCards(html)
+                val androidCards = allCards.filter { it.isAndroid }
+                androidCards.ifEmpty { allCards }
+            }
+        }
+    }
+
+    internal fun parseHtmlSearchCards(html: String): List<GameSummary> {
+        val doc = Jsoup.parse(html)
+        return doc.select("[data-game_id]").mapNotNull { card ->
+            val gameId = card.attr("data-game_id").toLongOrNull() ?: 0L
+            val titleLink = card.selectFirst(".game_title a, a.title") ?: return@mapNotNull null
+            val title = rssCatalogParser.sanitizeTitle(titleLink.text())
+            val url = titleLink.attr("href").trim()
+            if (title.isBlank() || url.isBlank()) return@mapNotNull null
+
+            val author = card.selectFirst(".game_author a")?.text()?.trim().orEmpty()
+            val shortText = card.selectFirst(".game_text")?.text()?.trim()
+            val img = card.selectFirst(".game_thumb img")
+            val coverUrl = img?.attr("data-lazy_src")?.takeIf { it.isNotBlank() }
+                ?: img?.attr("src")?.takeIf { it.isNotBlank() }
+            val priceText = card.selectFirst(".price_value")?.text()?.trim().orEmpty()
+            val isFree = priceText.isBlank() || priceText.equals("Free", ignoreCase = true)
+            val isOnSale = card.selectFirst(".sale_tag") != null
+            val isAndroid = card.selectFirst(".icon-android, [title*=Android]") != null
+
+            GameSummary(
+                id = gameId,
+                title = title,
+                author = author,
+                url = url,
+                coverUrl = coverUrl,
+                shortText = shortText,
+                priceLabel = if (isFree) "Free" else priceText,
+                isFree = isFree,
+                isOnSale = isOnSale,
+                isAndroid = isAndroid
+            )
+        }
+    }
+}

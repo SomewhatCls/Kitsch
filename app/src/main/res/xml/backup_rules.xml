@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="datastore/kitsch_auth_tokens.enc" />
+    <exclude domain="sharedpref" path="kitsch_oauth_keyset_prefs.xml" />
+    <exclude domain="file" path="apks/" />
+</full-backup-content>
