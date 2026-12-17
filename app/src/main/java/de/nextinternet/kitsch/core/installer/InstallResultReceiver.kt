@@ -35,10 +35,17 @@ class InstallResultReceiver : BroadcastReceiver() {
     @Inject
     lateinit var userPreferencesStore: UserPreferencesStore
 
+    @Inject
+    lateinit var apkInstaller: ApkInstaller
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_INSTALL_RESULT) return
 
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val sessionId = intent.getIntExtra(
+            PackageInstaller.EXTRA_SESSION_ID,
+            intent.getIntExtra(EXTRA_SESSION_ID, -1)
+        )
         val isSelfUpdate = intent.getBooleanExtra(EXTRA_IS_SELF_UPDATE, false)
         val gameId = intent.getLongExtra(EXTRA_GAME_ID, 0L)
 
@@ -51,17 +58,13 @@ class InstallResultReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
                 if (confirmationIntent != null) {
-                    confirmationIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching {
-                        context.startActivity(confirmationIntent)
-                    }.onFailure { error ->
-                        installEventBus.emit(
-                            InstallOutcome.Failure(
-                                gameId = gameId,
-                                message = error.message ?: "Unable to open system installer"
-                            )
-                        )
-                    }
+                    apkInstaller.onPendingUserAction(
+                        sessionId = sessionId,
+                        gameId = gameId,
+                        confirmationIntent = confirmationIntent
+                    )
+                } else {
+                    apkInstaller.onSessionFinished(sessionId)
                 }
             }
 
@@ -141,6 +144,7 @@ class InstallResultReceiver : BroadcastReceiver() {
                             )
                         }
                     } finally {
+                        apkInstaller.onSessionFinished(sessionId)
                         pendingResult.finish()
                     }
                 }
@@ -150,6 +154,7 @@ class InstallResultReceiver : BroadcastReceiver() {
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     ?: "Installation failed (status $status)"
                 installEventBus.emit(InstallOutcome.Failure(gameId = gameId, message = message))
+                apkInstaller.onSessionFinished(sessionId)
             }
         }
     }
@@ -157,6 +162,7 @@ class InstallResultReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_INSTALL_RESULT = "de.nextinternet.kitsch.ACTION_INSTALL_RESULT"
         const val SELF_UPDATE_GAME_ID = -1L
+        const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_IS_SELF_UPDATE = "extra_is_self_update"
         const val EXTRA_GAME_ID = "extra_game_id"
         const val EXTRA_GAME_URL = "extra_game_url"

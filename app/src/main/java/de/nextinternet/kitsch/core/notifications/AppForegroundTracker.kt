@@ -3,13 +3,15 @@ package de.nextinternet.kitsch.core.notifications
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Tracks whether any Activity of Kitsch is currently visible in the foreground.
- * Used to suppress "download complete" notifications when the user is already in the app.
+ * Tracks whether any Activity of Kitsch is currently visible in the foreground,
+ * as well as the currently resumed Activity for safe in-task Activity launches.
  */
 @Singleton
 class AppForegroundTracker @Inject constructor() : Application.ActivityLifecycleCallbacks {
@@ -19,8 +21,20 @@ class AppForegroundTracker @Inject constructor() : Application.ActivityLifecycle
     @Volatile
     private var isChangingConfigurations: Boolean = false
 
+    @Volatile
+    private var resumedActivityRef: WeakReference<Activity>? = null
+
+    private val onResumeListeners = CopyOnWriteArrayList<(Activity) -> Unit>()
+
     val isInForeground: Boolean
         get() = startedCount.get() > 0 || isChangingConfigurations
+
+    val currentResumedActivity: Activity?
+        get() = resumedActivityRef?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+
+    fun addOnResumeListener(listener: (Activity) -> Unit) {
+        onResumeListeners.addIfAbsent(listener)
+    }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
 
@@ -29,9 +43,18 @@ class AppForegroundTracker @Inject constructor() : Application.ActivityLifecycle
         isChangingConfigurations = false
     }
 
-    override fun onActivityResumed(activity: Activity) = Unit
+    override fun onActivityResumed(activity: Activity) {
+        resumedActivityRef = WeakReference(activity)
+        onResumeListeners.forEach { listener ->
+            runCatching { listener(activity) }
+        }
+    }
 
-    override fun onActivityPaused(activity: Activity) = Unit
+    override fun onActivityPaused(activity: Activity) {
+        if (resumedActivityRef?.get() === activity) {
+            resumedActivityRef = null
+        }
+    }
 
     override fun onActivityStopped(activity: Activity) {
         isChangingConfigurations = activity.isChangingConfigurations
@@ -40,5 +63,9 @@ class AppForegroundTracker @Inject constructor() : Application.ActivityLifecycle
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 
-    override fun onActivityDestroyed(activity: Activity) = Unit
+    override fun onActivityDestroyed(activity: Activity) {
+        if (resumedActivityRef?.get() === activity) {
+            resumedActivityRef = null
+        }
+    }
 }
