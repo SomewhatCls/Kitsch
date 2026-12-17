@@ -195,8 +195,9 @@ fun BrowseScreen(
         coroutineScope.launch { filteredGridState.scrollToItem(0) }
     }
 
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
+    LaunchedEffect(pagerState, isCategoryMode) {
+        if (!isCategoryMode) return@LaunchedEffect
+        snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collectLatest { page ->
                 val targetSort = sorts[page]
@@ -359,9 +360,6 @@ fun BrowseScreen(
                                 keyboardController?.hide()
                                 searchFieldState.clearText()
                                 viewModel.onEvent(BrowseUiEvent.SelectSort(sort))
-                                coroutineScope.launch {
-                                    pagerState.animateScrollToPage(index)
-                                }
                             }
                         },
                         shapes = shapes,
