@@ -436,13 +436,26 @@ fun AuthScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 )
             ) {
-                SettingsSwitchRow(
-                    icon = Icons.Default.NoAdultContent,
-                    title = "Adult content (NSFW)",
-                    subtitle = "Show 18+ games in Discover and search",
-                    checked = prefs.allowNsfwContent,
-                    onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetAllowNsfwContent(it)) }
-                )
+                Column {
+                    SettingsSwitchRow(
+                        icon = Icons.Default.NoAdultContent,
+                        title = "Adult content (NSFW)",
+                        subtitle = "Show 18+ games in Discover and search",
+                        checked = prefs.allowNsfwContent,
+                        onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetAllowNsfwContent(it)) }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                    SettingsSwitchRow(
+                        icon = Icons.Default.AutoAwesome,
+                        title = "Hide AI-generated games",
+                        subtitle = "Filter out games tagged with AI art or assets",
+                        checked = prefs.hideAiGames,
+                        onCheckedChange = { viewModel.onEvent(AuthUiEvent.SetHideAiGames(it)) }
+                    )
+                }
             }
 
             // Downloads & Installs Settings Card

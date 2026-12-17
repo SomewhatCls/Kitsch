@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -23,6 +24,7 @@ data class BrowseUiState(
     val selectedSort: BrowseSort = BrowseSort.POPULAR,
     val selectedTags: List<String> = emptyList(),
     val allowNsfwContent: Boolean = false,
+    val hideAiGames: Boolean = false,
     val searchQuery: String = "",
     val isSearching: Boolean = false,
     val isLoading: Boolean = false,
@@ -62,18 +64,24 @@ class BrowseViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            userPreferencesStore.allowNsfwContent
+            combine(
+                userPreferencesStore.allowNsfwContent,
+                userPreferencesStore.hideAiGames
+            ) { allowNsfw, hideAi -> allowNsfw to hideAi }
                 .distinctUntilChanged()
-                .collect { allowNsfw ->
-                    val changed = hasInitialized && _uiState.value.allowNsfwContent != allowNsfw
-                    _uiState.update { current ->
+                .collect { (allowNsfw, hideAi) ->
+                    val current = _uiState.value
+                    val changed = hasInitialized &&
+                        (current.allowNsfwContent != allowNsfw || current.hideAiGames != hideAi)
+                    _uiState.update { state ->
                         val cleanedTags = if (allowNsfw) {
-                            current.selectedTags
+                            state.selectedTags
                         } else {
-                            current.selectedTags.filterNot { it == "nsfw" || it == "adult" }
+                            state.selectedTags.filterNot { it == "nsfw" || it == "adult" }
                         }
-                        current.copy(
+                        state.copy(
                             allowNsfwContent = allowNsfw,
+                            hideAiGames = hideAi,
                             selectedTags = cleanedTags
                         )
                     }
@@ -197,14 +205,16 @@ class BrowseViewModel @Inject constructor(
                 catalogRepository.searchAndroidGames(
                     query = state.searchQuery,
                     page = 1,
-                    allowNsfw = state.allowNsfwContent
+                    allowNsfw = state.allowNsfwContent,
+                    hideAiGames = state.hideAiGames
                 )
             } else {
                 catalogRepository.fetchBrowsePage(
                     sort = state.selectedSort,
                     tagSlugs = state.selectedTags,
                     page = 1,
-                    allowNsfw = state.allowNsfwContent
+                    allowNsfw = state.allowNsfwContent,
+                    hideAiGames = state.hideAiGames
                 )
             }
             result.onSuccess { items ->
@@ -240,14 +250,16 @@ class BrowseViewModel @Inject constructor(
                 catalogRepository.searchAndroidGames(
                     query = state.searchQuery,
                     page = nextPage,
-                    allowNsfw = state.allowNsfwContent
+                    allowNsfw = state.allowNsfwContent,
+                    hideAiGames = state.hideAiGames
                 )
             } else {
                 catalogRepository.fetchBrowsePage(
                     sort = state.selectedSort,
                     tagSlugs = state.selectedTags,
                     page = nextPage,
-                    allowNsfw = state.allowNsfwContent
+                    allowNsfw = state.allowNsfwContent,
+                    hideAiGames = state.hideAiGames
                 )
             }
             result.onSuccess { newItems ->

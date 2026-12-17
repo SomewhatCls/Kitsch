@@ -14,7 +14,8 @@ class RssCatalogParser @Inject constructor() {
         sort: BrowseSort,
         tagSlugs: List<String> = emptyList(),
         page: Int = 1,
-        nsfwOnly: Boolean = false
+        nsfwOnly: Boolean = false,
+        excludeAi: Boolean = false
     ): String {
         val rawCleanTags = tagSlugs
             .asSequence()
@@ -39,19 +40,29 @@ class RssCatalogParser @Inject constructor() {
                 "https://itch.io/games/platform-android$nsfwSegment.xml"
             }
         }
-        return if (page > 1) "$path?page=$page" else path
+        val queryParams = buildList {
+            if (page > 1) add("page=$page")
+            if (excludeAi) add("exclude=ai")
+        }
+        return if (queryParams.isNotEmpty()) {
+            "$path?${queryParams.joinToString("&")}"
+        } else {
+            path
+        }
     }
 
     fun buildFeedUrl(
         sort: BrowseSort,
         tagSlug: String?,
         page: Int = 1,
-        nsfwOnly: Boolean = false
+        nsfwOnly: Boolean = false,
+        excludeAi: Boolean = false
     ): String = buildFeedUrl(
         sort = sort,
         tagSlugs = listOfNotNull(tagSlug),
         page = page,
-        nsfwOnly = nsfwOnly
+        nsfwOnly = nsfwOnly,
+        excludeAi = excludeAi
     )
 
     fun parseFeed(xmlContent: String): List<GameSummary> {
