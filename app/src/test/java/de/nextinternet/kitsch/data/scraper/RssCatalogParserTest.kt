@@ -88,6 +88,22 @@ class RssCatalogParserTest {
                 priceFilter = BrowsePriceFilter.PAID
             )
         )
+        assertEquals(
+            "https://itch.io/games/free/platform-android.xml",
+            parser.buildFeedUrl(
+                sort = BrowseSort.ON_SALE,
+                tagSlugs = emptyList(),
+                priceFilter = BrowsePriceFilter.FREE
+            )
+        )
+        assertEquals(
+            "https://itch.io/games/on-sale/platform-android.xml",
+            parser.buildFeedUrl(
+                sort = BrowseSort.ON_SALE,
+                tagSlugs = emptyList(),
+                priceFilter = BrowsePriceFilter.PAID
+            )
+        )
     }
 
     @Test

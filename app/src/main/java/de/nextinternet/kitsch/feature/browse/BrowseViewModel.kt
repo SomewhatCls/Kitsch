@@ -101,6 +101,7 @@ class BrowseViewModel @Inject constructor(
     val uiState: StateFlow<BrowseUiState> = _uiState.asStateFlow()
 
     private var filteredLoadJob: Job? = null
+    private var filteredNextPageJob: Job? = null
     private val categoryLoadJobs = mutableMapOf<BrowseSort, Job>()
     private var searchDebounceJob: Job? = null
     private var hasInitialized = false
@@ -402,6 +403,7 @@ class BrowseViewModel @Inject constructor(
 
     private fun loadFilteredInitialPage(isRefresh: Boolean) {
         filteredLoadJob?.cancel()
+        filteredNextPageJob?.cancel()
         filteredLoadJob = viewModelScope.launch {
             val state = _uiState.value
             _uiState.update {
@@ -409,6 +411,7 @@ class BrowseViewModel @Inject constructor(
                     games = if (isRefresh) it.games else emptyList(),
                     isLoading = !isRefresh,
                     isRefreshing = isRefresh,
+                    isLoadingMore = false,
                     errorMessage = null,
                     currentPage = 1,
                     hasMorePages = true
@@ -458,7 +461,8 @@ class BrowseViewModel @Inject constructor(
         val state = _uiState.value
         if (state.isLoading || state.isRefreshing || state.isLoadingMore || !state.hasMorePages) return
         val nextPage = state.currentPage + 1
-        viewModelScope.launch {
+        filteredNextPageJob?.cancel()
+        filteredNextPageJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
             val result = if (state.isSearching && state.searchQuery.isNotBlank()) {
                 catalogRepository.searchAndroidGames(

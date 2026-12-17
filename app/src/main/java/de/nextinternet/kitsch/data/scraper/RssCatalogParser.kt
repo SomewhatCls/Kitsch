@@ -38,12 +38,22 @@ class RssCatalogParser @Inject constructor() {
         } else {
             val segments = buildList {
                 val sortSegment = sort.pathSegment
-                // When an explicit price filter is active, let it override BrowseSort.FREE
-                if (sortSegment != null && !(priceSegment != null && sort == BrowseSort.FREE)) {
-                    add(sortSegment)
-                }
-                if (priceSegment != null && priceSegment != sortSegment) {
-                    add(priceSegment)
+                // itch.io returns 0 items when combining /on-sale/ with /free/ or /store/.
+                // When an explicit price filter is active:
+                // - override BrowseSort.FREE
+                // - for BrowseSort.ON_SALE + FREE, use /free/ alone
+                // - for BrowseSort.ON_SALE + PAID, use /on-sale/ alone (client-side filter excludes $0.00)
+                if (sort == BrowseSort.ON_SALE && priceFilter == BrowsePriceFilter.PAID) {
+                    add(sortSegment!!)
+                } else {
+                    if (sortSegment != null &&
+                        !(priceSegment != null && (sort == BrowseSort.FREE || sort == BrowseSort.ON_SALE))
+                    ) {
+                        add(sortSegment)
+                    }
+                    if (priceSegment != null && priceSegment != sortSegment) {
+                        add(priceSegment)
+                    }
                 }
             }
             val prefix = if (segments.isNotEmpty()) "${segments.joinToString("/")}/" else ""

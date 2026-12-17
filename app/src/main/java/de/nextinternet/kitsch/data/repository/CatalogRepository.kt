@@ -39,7 +39,7 @@ class CatalogRepository @Inject constructor(
             }
             val explicitNsfwTag = normalizedTags.any { it.equals("nsfw", ignoreCase = true) }
 
-            if (!allowNsfw || explicitNsfwTag) {
+            val games = if (!allowNsfw || explicitNsfwTag) {
                 val url = rssCatalogParser.buildFeedUrl(
                     sort = sort,
                     tagSlugs = normalizedTags,
@@ -76,6 +76,7 @@ class CatalogRepository @Inject constructor(
                     interleaveDeduplicated(sfwDeferred.await(), nsfwDeferred.await())
                 }
             }
+            applyPriceFilter(games, priceFilter)
         }
     }
 
