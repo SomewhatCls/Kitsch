@@ -348,19 +348,27 @@ fun LibraryScreen(
                         onClick = {
                             if (pendingUpdateCount > 0) {
                                 viewModel.onEvent(LibraryUiEvent.UpdateAll)
-                            } else {
+                            } else if (!uiState.isCheckingAllUpdates) {
                                 viewModel.onEvent(LibraryUiEvent.CheckUpdates)
                             }
                         },
-                        icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+                        icon = {
+                            if (uiState.isCheckingAllUpdates && pendingUpdateCount == 0) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null)
+                            }
+                        },
                         text = {
                             Text(
-                                if (pendingUpdateCount > 1) {
-                                    "Update all ($pendingUpdateCount)"
-                                } else if (pendingUpdateCount == 1) {
-                                    "Update (1)"
-                                } else {
-                                    "Check updates"
+                                when {
+                                    pendingUpdateCount > 1 -> "Update all ($pendingUpdateCount)"
+                                    pendingUpdateCount == 1 -> "Update (1)"
+                                    uiState.isCheckingAllUpdates -> "Checking..."
+                                    else -> "Check updates"
                                 }
                             )
                         }

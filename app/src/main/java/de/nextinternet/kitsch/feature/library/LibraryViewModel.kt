@@ -65,6 +65,7 @@ data class LibraryUiState(
     val enableLibraryCardRecoloring: Boolean = true,
     val cachedGameThemes: CachedGameThemes = CachedGameThemes(),
     val cachedGameTags: CachedGameTags = CachedGameTags(),
+    val isCheckingAllUpdates: Boolean = false,
     val checkingUpdateGameIds: Set<Long> = emptySet(),
     val availableUpdates: Map<Long, AvailableGameUpdate> = emptyMap(),
     val activeUpdateTasks: Map<Long, DownloadTaskEntity> = emptyMap(),
@@ -542,29 +543,50 @@ class LibraryViewModel @Inject constructor(
     }
 
     private fun checkForUpdates() {
+        if (_uiState.value.isCheckingAllUpdates) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true) }
             val installed = _uiState.value.installedGames
             val isAuthed = _uiState.value.isAuthenticated
-            val foundUpdates = LinkedHashMap<Long, AvailableGameUpdate>()
-            for (game in installed) {
-                val update = libraryRepository.checkForGameUpdate(game, isAuthenticated = isAuthed)
-                if (update != null) {
-                    foundUpdates[game.gameId] = update
-                }
-            }
-            val message = when {
-                installed.isEmpty() -> null
-                foundUpdates.isEmpty() -> "All games are up to date"
-                foundUpdates.size == 1 -> "1 update available"
-                else -> "${foundUpdates.size} updates available"
-            }
+            val batchIds = installed.map { it.gameId }.toSet()
             _uiState.update {
                 it.copy(
-                    isRefreshing = false,
-                    availableUpdates = foundUpdates,
-                    snackbarMessage = message
+                    isRefreshing = true,
+                    isCheckingAllUpdates = true,
+                    checkingUpdateGameIds = it.checkingUpdateGameIds + batchIds
                 )
+            }
+            var foundCount = 0
+            try {
+                for (game in installed) {
+                    val update = libraryRepository.checkForGameUpdate(game, isAuthenticated = isAuthed)
+                    if (update != null) foundCount++
+                    _uiState.update { state ->
+                        val nextUpdates = if (update != null) {
+                            state.availableUpdates + (game.gameId to update)
+                        } else {
+                            state.availableUpdates - game.gameId
+                        }
+                        state.copy(
+                            checkingUpdateGameIds = state.checkingUpdateGameIds - game.gameId,
+                            availableUpdates = nextUpdates
+                        )
+                    }
+                }
+                val message = when {
+                    installed.isEmpty() -> null
+                    foundCount == 0 -> "All games are up to date"
+                    foundCount == 1 -> "1 update available"
+                    else -> "$foundCount updates available"
+                }
+                _uiState.update { it.copy(snackbarMessage = message) }
+            } finally {
+                _uiState.update {
+                    it.copy(
+                        isRefreshing = false,
+                        isCheckingAllUpdates = false,
+                        checkingUpdateGameIds = it.checkingUpdateGameIds - batchIds
+                    )
+                }
             }
         }
     }
