@@ -305,6 +305,7 @@ class LibraryViewModel @Inject constructor(
                     "QUEUED",
                     "RESOLVING",
                     "DOWNLOADING",
+                    "PAUSED",
                     "UNPACKING",
                     "INSTALLING",
                     "COMPLETED"

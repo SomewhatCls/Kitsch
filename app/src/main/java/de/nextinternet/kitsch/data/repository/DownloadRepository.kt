@@ -6,6 +6,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import de.nextinternet.kitsch.core.database.DownloadTaskDao
@@ -183,9 +184,7 @@ class DownloadRepository @Inject constructor(
     }
 
     suspend fun cancelDownload(workId: String) = withContext(Dispatchers.IO) {
-        runCatching { workManager.cancelWorkById(UUID.fromString(workId)) }
-        downloadNotificationManager.cancelProgress(workId)
-        downloadNotificationManager.cancelReadyToInstall(workId)
+        val task = downloadTaskDao.getByWorkId(workId)
         downloadTaskDao.updateResult(
             workId = workId,
             status = "CANCELLED",
@@ -193,6 +192,10 @@ class DownloadRepository @Inject constructor(
             errorMessage = "Cancelled by user",
             updatedAtMillis = System.currentTimeMillis()
         )
+        runCatching { workManager.cancelWorkById(UUID.fromString(workId)) }
+        downloadNotificationManager.cancelProgress(workId)
+        downloadNotificationManager.cancelReadyToInstall(workId)
+        task?.let { deletePartialFile(it) }
     }
 
     suspend fun removeTask(workId: String) = withContext(Dispatchers.IO) {
@@ -202,6 +205,7 @@ class DownloadRepository @Inject constructor(
         task?.apkFilePath?.let { path ->
             runCatching { File(path).delete() }
         }
+        task?.let { deletePartialFile(it) }
         downloadTaskDao.deleteByWorkId(workId)
     }
 
@@ -216,11 +220,56 @@ class DownloadRepository @Inject constructor(
             task.apkFilePath?.let { path ->
                 runCatching { File(path).delete() }
             }
+            deletePartialFile(task)
         }
         downloadTaskDao.deleteAll()
     }
 
+    /**
+     * Reconciles downloads that were mid-flight when the app process was killed.
+     * If WorkManager has queued the task for retry (e.g. waiting for network), reflect
+     * it as PAUSED with its preserved partial byte count instead of appearing stuck.
+     */
+    suspend fun reconcileInterruptedDownloads() = withContext(Dispatchers.IO) {
+        val tasks = downloadTaskDao.getAll()
+        val now = System.currentTimeMillis()
+        for (task in tasks) {
+            if (task.status !in INTERRUPTIBLE_STATUSES) continue
+            val workInfo = runCatching {
+                workManager.getWorkInfoById(UUID.fromString(task.workId)).get()
+            }.getOrNull()
+            if (workInfo?.state == WorkInfo.State.RUNNING) continue
+
+            val partFile = partialFileFor(task)
+            val savedBytes = if (partFile.exists()) {
+                partFile.length().coerceAtLeast(task.bytesDownloaded)
+            } else {
+                task.bytesDownloaded
+            }
+            if (workInfo?.state == WorkInfo.State.ENQUEUED || workInfo?.state == WorkInfo.State.BLOCKED) {
+                downloadTaskDao.updatePaused(
+                    workId = task.workId,
+                    bytesDownloaded = savedBytes,
+                    totalBytes = task.totalBytes.coerceAtLeast(savedBytes),
+                    errorMessage = ApkDownloadWorker.PAUSED_MESSAGE,
+                    updatedAtMillis = now
+                )
+            }
+        }
+    }
+
+    private fun partialFileFor(task: DownloadTaskEntity): File {
+        val apksDir = File(context.filesDir, "apks")
+        val safeName = ApkDownloadWorker.buildSafeApkFilename(task.filename, task.gameId, task.uploadId)
+        return File(apksDir, "$safeName.part")
+    }
+
+    private fun deletePartialFile(task: DownloadTaskEntity) {
+        runCatching { partialFileFor(task).delete() }
+    }
+
     private companion object {
-        val ACTIVE_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING", "UNPACKING", "INSTALLING")
+        val ACTIVE_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING", "PAUSED", "UNPACKING", "INSTALLING")
+        val INTERRUPTIBLE_STATUSES = setOf("RESOLVING", "DOWNLOADING")
     }
 }

@@ -100,6 +100,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -1059,6 +1060,7 @@ private fun InstalledGamesList(
                 "QUEUED",
                 "RESOLVING",
                 "DOWNLOADING",
+                "PAUSED",
                 "UNPACKING",
                 "INSTALLING"
             )
@@ -1221,7 +1223,27 @@ private fun InstalledGamesList(
                     }
 
                     if (isUpdating) {
-                        if (activeTask.status == "DOWNLOADING" && activeTask.totalBytes > 0L) {
+                        if (activeTask.status == "PAUSED") {
+                            val progress = if (activeTask.totalBytes > 0L) {
+                                (activeTask.bytesDownloaded.toFloat() / activeTask.totalBytes.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            val pausedText = if (activeTask.totalBytes > 0L) {
+                                "Update paused · ${formatLibraryMb(activeTask.bytesDownloaded)} / ${formatLibraryMb(activeTask.totalBytes)}"
+                            } else {
+                                "Update paused · Waiting for connection"
+                            }
+                            Text(
+                                text = pausedText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (activeTask.status == "DOWNLOADING" && activeTask.totalBytes > 0L) {
                             val progress = (activeTask.bytesDownloaded.toFloat() / activeTask.totalBytes.toFloat())
                                 .coerceIn(0f, 1f)
                             val smoothProgress by animateFloatAsState(

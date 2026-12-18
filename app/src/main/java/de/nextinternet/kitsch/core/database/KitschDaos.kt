@@ -65,7 +65,7 @@ interface InstalledGameDao {
 interface DownloadTaskDao {
     @Query(
         "SELECT * FROM download_tasks " +
-            "ORDER BY CASE WHEN status IN ('QUEUED', 'RESOLVING', 'DOWNLOADING', 'UNPACKING', 'INSTALLING') THEN 0 ELSE 1 END ASC, " +
+            "ORDER BY CASE WHEN status IN ('QUEUED', 'RESOLVING', 'DOWNLOADING', 'PAUSED', 'UNPACKING', 'INSTALLING') THEN 0 ELSE 1 END ASC, " +
             "rowid DESC"
     )
     fun observeAll(): Flow<List<DownloadTaskEntity>>
@@ -88,6 +88,19 @@ interface DownloadTaskDao {
         status: String,
         bytesDownloaded: Long,
         totalBytes: Long,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        "UPDATE download_tasks SET status = 'PAUSED', bytesDownloaded = :bytesDownloaded, " +
+            "totalBytes = :totalBytes, errorMessage = :errorMessage, updatedAtMillis = :updatedAtMillis " +
+            "WHERE workId = :workId AND status != 'CANCELLED'"
+    )
+    suspend fun updatePaused(
+        workId: String,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        errorMessage: String?,
         updatedAtMillis: Long
     )
 

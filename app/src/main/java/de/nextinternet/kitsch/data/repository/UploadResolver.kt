@@ -88,7 +88,10 @@ class UploadResolver @Inject constructor() {
             return InstallState.Installing
         }
         if (activeDownload != null && activeDownload.status in ACTIVE_DOWNLOAD_STATUSES) {
-            val progress = if (activeDownload.totalBytes > 0L && activeDownload.status == "DOWNLOADING") {
+            val progress = if (
+                activeDownload.totalBytes > 0L &&
+                (activeDownload.status == "DOWNLOADING" || activeDownload.status == "PAUSED")
+            ) {
                 (activeDownload.bytesDownloaded.toFloat() / activeDownload.totalBytes.toFloat()).coerceIn(0f, 1f)
             } else {
                 null
@@ -201,7 +204,7 @@ class UploadResolver @Inject constructor() {
     }
 
     companion object {
-        private val ACTIVE_DOWNLOAD_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING", "UNPACKING")
+        private val ACTIVE_DOWNLOAD_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING", "PAUSED", "UNPACKING")
         private val NON_INSTALLABLE_TYPES = setOf(
             "html",
             "soundtrack",

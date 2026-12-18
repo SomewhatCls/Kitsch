@@ -14,7 +14,12 @@ import coil3.request.crossfade
 import coil3.size.Precision
 import de.nextinternet.kitsch.core.notifications.AppForegroundTracker
 import de.nextinternet.kitsch.core.notifications.DownloadNotificationManager
+import de.nextinternet.kitsch.data.repository.DownloadRepository
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 
@@ -33,10 +38,18 @@ class KitschApplication : Application(), Configuration.Provider, SingletonImageL
     @Inject
     lateinit var okHttpClient: OkHttpClient
 
+    @Inject
+    lateinit var downloadRepository: DownloadRepository
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(appForegroundTracker)
         downloadNotificationManager.ensureChannels()
+        appScope.launch {
+            runCatching { downloadRepository.reconcileInterruptedDownloads() }
+        }
     }
 
     override val workManagerConfiguration: Configuration

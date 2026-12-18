@@ -17,7 +17,9 @@ import de.nextinternet.kitsch.data.api.DownloadUrlResponse
 import de.nextinternet.kitsch.data.api.ItchApiService
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -25,6 +27,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 @HiltWorker
@@ -66,6 +70,22 @@ class ApkDownloadWorker @AssistedInject constructor(
             return@withContext Result.failure()
         }
 
+        // 1. Prepare internal storage directory: context.filesDir/apks/
+        val apksDir = File(appContext.filesDir, "apks").apply { mkdirs() }
+        val safeName = buildSafeApkFilename(filename, gameId, uploadId)
+        val tempDownloadFile = File(apksDir, "$safeName.part")
+        val targetFile = File(apksDir, safeName)
+
+        val existingTask = downloadTaskDao.getByWorkId(workId)
+        if (existingTask?.status == "CANCELLED") {
+            tempDownloadFile.delete()
+            downloadNotificationManager.cancelProgress(workId)
+            return@withContext Result.failure()
+        }
+
+        val existingBytes = if (tempDownloadFile.exists()) tempDownloadFile.length().coerceAtLeast(0L) else 0L
+        var knownTotalBytes = existingTask?.totalBytes?.coerceAtLeast(0L) ?: 0L
+
         downloadNotificationManager.ensureChannels()
         // Promote to foreground once at start with a valid monochrome status-bar icon.
         // Progress updates below use NotificationManager.notify() instead of re-invoking
@@ -74,29 +94,28 @@ class ApkDownloadWorker @AssistedInject constructor(
             setForeground(createForegroundInfo(workId = workId, title = title))
         }.isSuccess
         if (!promoted) {
+            val initialPct = if (knownTotalBytes > 0L && existingBytes > 0L) {
+                ((existingBytes * 100) / knownTotalBytes).toInt().coerceIn(0, 100)
+            } else {
+                -1
+            }
             downloadNotificationManager.notifyProgress(
                 workId = workId,
                 title = title,
-                progress = -1,
-                downloadedBytes = 0L,
-                totalBytes = 0L
+                progress = initialPct,
+                downloadedBytes = existingBytes,
+                totalBytes = knownTotalBytes
             )
         }
 
         try {
             downloadTaskDao.updateProgress(
                 workId = workId,
-                status = "RESOLVING",
-                bytesDownloaded = 0L,
-                totalBytes = 0L,
+                status = if (existingBytes > 0L) "DOWNLOADING" else "RESOLVING",
+                bytesDownloaded = existingBytes,
+                totalBytes = knownTotalBytes,
                 updatedAtMillis = System.currentTimeMillis()
             )
-
-            // 1. Prepare internal storage directory: context.filesDir/apks/
-            val apksDir = File(appContext.filesDir, "apks").apply { mkdirs() }
-            val safeName = buildSafeApkFilename(filename, gameId, uploadId)
-            val tempDownloadFile = File(apksDir, "$safeName.part")
-            val targetFile = File(apksDir, safeName)
 
             // 2. Streaming OkHttp client (avoids buffering large APKs into RAM)
             val downloadClient = okHttpClient.newBuilder()
@@ -104,24 +123,19 @@ class ApkDownloadWorker @AssistedInject constructor(
                 .build()
 
             val outcome = if (directUrl != null) {
-                val requestBuilder = Request.Builder().url(directUrl)
-                if (directCookie != null) {
-                    requestBuilder.header("Cookie", directCookie)
-                }
-                if (directUserAgent != null) {
-                    requestBuilder.header("User-Agent", directUserAgent)
-                }
-                downloadClient.newCall(requestBuilder.build()).execute().use { response ->
-                    handleDownloadResponse(
-                        response = response,
-                        downloadClient = downloadClient,
-                        targetFile = tempDownloadFile,
-                        workId = workId,
-                        title = title
-                    )
-                }
+                executeResumableRequest(
+                    downloadClient = downloadClient,
+                    url = directUrl,
+                    targetFile = tempDownloadFile,
+                    workId = workId,
+                    title = title,
+                    knownTotalBytes = knownTotalBytes,
+                    onTotalBytesKnown = { knownTotalBytes = it },
+                    cookie = directCookie,
+                    userAgent = directUserAgent
+                )
             } else {
-                // Obtain itch.io download session UUID
+                // Obtain a fresh itch.io download session UUID on each attempt/resume
                 val session = apiService.createDownloadSession(gameId = gameId)
                 if (session.uuid.isBlank()) {
                     error(session.errors?.joinToString(", ") ?: "Failed to create itch.io download session")
@@ -144,7 +158,9 @@ class ApkDownloadWorker @AssistedInject constructor(
                         downloadClient = downloadClient,
                         targetFile = tempDownloadFile,
                         workId = workId,
-                        title = title
+                        title = title,
+                        knownTotalBytes = knownTotalBytes,
+                        onTotalBytesKnown = { knownTotalBytes = it }
                     )
                 }
             }
@@ -154,6 +170,18 @@ class ApkDownloadWorker @AssistedInject constructor(
                     tempDownloadFile.delete()
                     downloadNotificationManager.cancelProgress(workId)
                     return@withContext Result.failure()
+                }
+                is DownloadOutcome.Paused -> {
+                    downloadNotificationManager.cancelProgress(workId)
+                    val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
+                    downloadTaskDao.updatePaused(
+                        workId = workId,
+                        bytesDownloaded = savedBytes,
+                        totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
+                        errorMessage = PAUSED_MESSAGE,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    return@withContext Result.retry()
                 }
                 is DownloadOutcome.NeedsWebCapture -> {
                     tempDownloadFile.delete()
@@ -249,6 +277,46 @@ class ApkDownloadWorker @AssistedInject constructor(
                 )
             }
             Result.success()
+        } catch (e: CancellationException) {
+            // WorkManager stopped the coroutine (network lost, OS preemption, or user cancel).
+            // Preserve the .part file and mark PAUSED unless the user explicitly cancelled.
+            withContext(NonCancellable) {
+                downloadNotificationManager.cancelProgress(workId)
+                val currentStatus = runCatching { downloadTaskDao.getByWorkId(workId)?.status }.getOrNull()
+                if (currentStatus == null || currentStatus == "CANCELLED") {
+                    runCatching { tempDownloadFile.delete() }
+                } else {
+                    val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
+                    runCatching {
+                        downloadTaskDao.updatePaused(
+                            workId = workId,
+                            bytesDownloaded = savedBytes,
+                            totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
+                            errorMessage = PAUSED_MESSAGE,
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                    }
+                }
+            }
+            throw e
+        } catch (_: IOException) {
+            // Transient connectivity loss (Wi-Fi dropped, socket reset, DNS/timeout).
+            // Preserve partial file and let WorkManager resume automatically when back online.
+            downloadNotificationManager.cancelProgress(workId)
+            val currentStatus = runCatching { downloadTaskDao.getByWorkId(workId)?.status }.getOrNull()
+            if (currentStatus == null || currentStatus == "CANCELLED") {
+                runCatching { tempDownloadFile.delete() }
+                return@withContext Result.failure()
+            }
+            val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
+            downloadTaskDao.updatePaused(
+                workId = workId,
+                bytesDownloaded = savedBytes,
+                totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
+                errorMessage = PAUSED_MESSAGE,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            Result.retry()
         } catch (e: Exception) {
             downloadNotificationManager.cancelProgress(workId)
             downloadTaskDao.updateResult(
@@ -264,8 +332,68 @@ class ApkDownloadWorker @AssistedInject constructor(
 
     private sealed interface DownloadOutcome {
         data object Completed : DownloadOutcome
+        data object Paused : DownloadOutcome
         data object Cancelled : DownloadOutcome
         data class NeedsWebCapture(val url: String) : DownloadOutcome
+    }
+
+    private suspend fun executeResumableRequest(
+        downloadClient: OkHttpClient,
+        url: String,
+        targetFile: File,
+        workId: String,
+        title: String,
+        knownTotalBytes: Long,
+        onTotalBytesKnown: (Long) -> Unit,
+        cookie: String? = null,
+        userAgent: String? = null,
+        allowRange: Boolean = true
+    ): DownloadOutcome {
+        val existingBytes = if (allowRange && targetFile.exists()) targetFile.length().coerceAtLeast(0L) else 0L
+        val requestBuilder = Request.Builder().url(url)
+        if (existingBytes > 0L) {
+            requestBuilder.header("Range", "bytes=$existingBytes-")
+        }
+        if (cookie != null) {
+            requestBuilder.header("Cookie", cookie)
+        }
+        if (userAgent != null) {
+            requestBuilder.header("User-Agent", userAgent)
+        }
+
+        return downloadClient.newCall(requestBuilder.build()).execute().use { response ->
+            if (response.code == 416 && existingBytes > 0L) {
+                val remoteTotal = parseTotalBytesFromContentRange(response.header("Content-Range"))
+                if (remoteTotal != null && existingBytes == remoteTotal) {
+                    onTotalBytesKnown(remoteTotal)
+                    return DownloadOutcome.Completed
+                }
+                // File size changed or partial file is corrupt: restart cleanly from byte 0
+                targetFile.delete()
+                return executeResumableRequest(
+                    downloadClient = downloadClient,
+                    url = url,
+                    targetFile = targetFile,
+                    workId = workId,
+                    title = title,
+                    knownTotalBytes = 0L,
+                    onTotalBytesKnown = onTotalBytesKnown,
+                    cookie = cookie,
+                    userAgent = userAgent,
+                    allowRange = false
+                )
+            }
+            handleDownloadResponse(
+                response = response,
+                downloadClient = downloadClient,
+                targetFile = targetFile,
+                workId = workId,
+                title = title,
+                knownTotalBytes = knownTotalBytes,
+                onTotalBytesKnown = onTotalBytesKnown,
+                requestedRangeOffset = existingBytes
+            )
+        }
     }
 
     private suspend fun handleDownloadResponse(
@@ -273,7 +401,10 @@ class ApkDownloadWorker @AssistedInject constructor(
         downloadClient: OkHttpClient,
         targetFile: File,
         workId: String,
-        title: String
+        title: String,
+        knownTotalBytes: Long,
+        onTotalBytesKnown: (Long) -> Unit,
+        requestedRangeOffset: Long = 0L
     ): DownloadOutcome {
         if (!response.isSuccessful) {
             error("Download failed (HTTP ${response.code})")
@@ -286,90 +417,85 @@ class ApkDownloadWorker @AssistedInject constructor(
             if (signedUrl.isBlank()) {
                 error(parsed.errors?.joinToString(", ") ?: "No download URL returned")
             }
-            val cdnRequest = Request.Builder().url(signedUrl).build()
-            return downloadClient.newCall(cdnRequest).execute().use { cdnResponse ->
-                if (!cdnResponse.isSuccessful) {
-                    error("Download failed (HTTP ${cdnResponse.code})")
-                }
-                val cdnContentType = cdnResponse.header("Content-Type").orEmpty()
-                if (cdnContentType.contains("text/html", ignoreCase = true)) {
-                    DownloadOutcome.NeedsWebCapture(cdnResponse.request.url.toString())
-                } else {
-                    val ok = streamResponseToFile(
-                        response = cdnResponse,
-                        targetFile = targetFile,
-                        workId = workId,
-                        title = title
-                    )
-                    if (ok) DownloadOutcome.Completed else DownloadOutcome.Cancelled
-                }
-            }
+            return executeResumableRequest(
+                downloadClient = downloadClient,
+                url = signedUrl,
+                targetFile = targetFile,
+                workId = workId,
+                title = title,
+                knownTotalBytes = knownTotalBytes,
+                onTotalBytesKnown = onTotalBytesKnown
+            )
         }
         if (contentType.contains("text/html", ignoreCase = true)) {
             return DownloadOutcome.NeedsWebCapture(response.request.url.toString())
         }
-        val ok = streamResponseToFile(
+        val isPartialContent = response.code == 206 && requestedRangeOffset > 0L
+        return streamResponseToFile(
             response = response,
             targetFile = targetFile,
             workId = workId,
-            title = title
+            title = title,
+            append = isPartialContent,
+            initialBytes = if (isPartialContent) requestedRangeOffset else 0L,
+            knownTotalBytes = knownTotalBytes,
+            onTotalBytesKnown = onTotalBytesKnown
         )
-        return if (ok) DownloadOutcome.Completed else DownloadOutcome.Cancelled
-    }
-
-    private fun buildSafeApkFilename(raw: String, gameId: Long, uploadId: Long): String {
-        val candidate = if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
-            ""
-        } else {
-            raw.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        }
-        val base = candidate.take(64).ifBlank { "game.apk" }
-        val withExt = if (base.endsWith(".apk", ignoreCase = true)) base else "$base.apk"
-        return "g${gameId}_u${uploadId}_$withExt"
     }
 
     private suspend fun streamResponseToFile(
         response: Response,
         targetFile: File,
         workId: String,
-        title: String
-    ): Boolean {
+        title: String,
+        append: Boolean,
+        initialBytes: Long,
+        knownTotalBytes: Long,
+        onTotalBytesKnown: (Long) -> Unit
+    ): DownloadOutcome {
         val body = response.body
-        val totalBytes = body.contentLength().coerceAtLeast(0L)
-        var downloadedBytes = 0L
+        val contentLength = body.contentLength().coerceAtLeast(0L)
+        val totalBytes = when {
+            append -> parseTotalBytesFromContentRange(response.header("Content-Range"))
+                ?: if (contentLength > 0L) initialBytes + contentLength else knownTotalBytes
+            contentLength > 0L -> contentLength
+            else -> knownTotalBytes
+        }.coerceAtLeast(0L)
+        if (totalBytes > 0L) {
+            onTotalBytesKnown(totalBytes)
+        }
+
+        var downloadedBytes = initialBytes
         var lastDbUpdateMs = 0L
         var lastNotifUpdateMs = 0L
 
         downloadTaskDao.updateProgress(
             workId = workId,
             status = "DOWNLOADING",
-            bytesDownloaded = 0L,
+            bytesDownloaded = downloadedBytes,
             totalBytes = totalBytes,
             updatedAtMillis = System.currentTimeMillis()
         )
         downloadNotificationManager.notifyProgress(
             workId = workId,
             title = title,
-            progress = if (totalBytes > 0L) 0 else -1,
-            downloadedBytes = 0L,
+            progress = if (totalBytes > 0L) ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100) else -1,
+            downloadedBytes = downloadedBytes,
             totalBytes = totalBytes
         )
 
         body.byteStream().use { input ->
-            targetFile.outputStream().use { output ->
+            FileOutputStream(targetFile, append).use { output ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     if (isStopped) {
-                        targetFile.delete()
-                        downloadNotificationManager.cancelProgress(workId)
-                        downloadTaskDao.updateResult(
-                            workId = workId,
-                            status = "CANCELLED",
-                            apkFilePath = null,
-                            errorMessage = "Download cancelled",
-                            updatedAtMillis = System.currentTimeMillis()
-                        )
-                        return false
+                        output.flush()
+                        val dbStatus = downloadTaskDao.getByWorkId(workId)?.status
+                        return if (dbStatus == null || dbStatus == "CANCELLED") {
+                            DownloadOutcome.Cancelled
+                        } else {
+                            DownloadOutcome.Paused
+                        }
                     }
                     val read = input.read(buffer)
                     if (read == -1) break
@@ -389,7 +515,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                     }
                     if (now - lastNotifUpdateMs >= 500L) {
                         lastNotifUpdateMs = now
-                        val pct = if (totalBytes > 0L) ((downloadedBytes * 100) / totalBytes).toInt() else -1
+                        val pct = if (totalBytes > 0L) ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100) else -1
                         downloadNotificationManager.notifyProgress(
                             workId = workId,
                             title = title,
@@ -410,7 +536,7 @@ class ApkDownloadWorker @AssistedInject constructor(
             totalBytes = if (totalBytes > 0L) totalBytes else downloadedBytes,
             updatedAtMillis = System.currentTimeMillis()
         )
-        return true
+        return DownloadOutcome.Completed
     }
 
     private fun createForegroundInfo(
@@ -436,6 +562,7 @@ class ApkDownloadWorker @AssistedInject constructor(
 
     companion object {
         const val STATUS_NEEDS_WEB_CAPTURE = "NEEDS_WEB_CAPTURE"
+        const val PAUSED_MESSAGE = "Paused · Waiting for connection"
         const val KEY_GAME_ID = "game_id"
         const val KEY_GAME_URL = "game_url"
         const val KEY_UPLOAD_ID = "upload_id"
@@ -448,5 +575,23 @@ class ApkDownloadWorker @AssistedInject constructor(
         const val KEY_DIRECT_URL = "direct_url"
         const val KEY_DIRECT_COOKIE = "direct_cookie"
         const val KEY_DIRECT_USER_AGENT = "direct_user_agent"
+
+        internal fun buildSafeApkFilename(raw: String, gameId: Long, uploadId: Long): String {
+            val candidate = if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+                ""
+            } else {
+                raw.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            }
+            val base = candidate.take(64).ifBlank { "game.apk" }
+            val withExt = if (base.endsWith(".apk", ignoreCase = true)) base else "$base.apk"
+            return "g${gameId}_u${uploadId}_$withExt"
+        }
+
+        internal fun parseTotalBytesFromContentRange(header: String?): Long? {
+            if (header.isNullOrBlank()) return null
+            val totalPart = header.substringAfter('/', "").trim()
+            if (totalPart.isBlank() || totalPart == "*") return null
+            return totalPart.toLongOrNull()?.takeIf { it > 0L }
+        }
     }
 }

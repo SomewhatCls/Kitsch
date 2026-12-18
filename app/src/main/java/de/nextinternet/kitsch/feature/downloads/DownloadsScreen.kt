@@ -36,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -82,6 +83,7 @@ fun DownloadsScreen(
         task.status == "QUEUED" ||
             task.status == "RESOLVING" ||
             task.status == "DOWNLOADING" ||
+            task.status == "PAUSED" ||
             task.status == "UNPACKING" ||
             task.status == "INSTALLING"
     }
@@ -211,7 +213,10 @@ private fun DownloadTaskCard(
     onCancel: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val isActive = task.status == "QUEUED" || task.status == "RESOLVING" || task.status == "DOWNLOADING"
+    val isActive = task.status == "QUEUED" ||
+        task.status == "RESOLVING" ||
+        task.status == "DOWNLOADING" ||
+        task.status == "PAUSED"
     val apkExists by produceState(
         initialValue = false,
         key1 = task.apkFilePath,
@@ -286,6 +291,28 @@ private fun DownloadTaskCard(
                 LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Text(
                     text = "Preparing install...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (task.status == "PAUSED") {
+                val progress = if (task.totalBytes > 0L) {
+                    (task.bytesDownloaded.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                val progressPrefix = if (task.totalBytes > 0L) {
+                    "${formatMegabytes(task.bytesDownloaded)} / ${formatMegabytes(task.totalBytes)} · "
+                } else if (task.bytesDownloaded > 0L) {
+                    "${formatMegabytes(task.bytesDownloaded)} · "
+                } else {
+                    ""
+                }
+                Text(
+                    text = "${progressPrefix}${task.errorMessage ?: "Paused · Waiting for connection"}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
