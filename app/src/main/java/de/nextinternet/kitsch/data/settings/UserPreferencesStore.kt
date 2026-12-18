@@ -46,7 +46,10 @@ data class UserPreferences(
     val completedPermissionsVersion: Int = 0,
     val librarySort: String = "RECENT",
     val librarySortAscending: Boolean = false,
-    val hasSeenLibraryPullToRefreshHint: Boolean = false
+    val hasSeenLibraryPullToRefreshHint: Boolean = false,
+    val cachedProfileUsername: String? = null,
+    val cachedProfileDisplayName: String? = null,
+    val cachedProfileAvatarUrl: String? = null
 ) {
     companion object {
         /**
@@ -168,6 +171,30 @@ class UserPreferencesStore @Inject constructor(
     suspend fun setHasSeenLibraryPullToRefreshHint(seen: Boolean) {
         dataStore.updateData {
             it.copy(hasSeenLibraryPullToRefreshHint = seen)
+        }
+    }
+
+    suspend fun setCachedProfile(
+        username: String?,
+        displayName: String?,
+        avatarUrl: String?
+    ) {
+        dataStore.updateData {
+            it.copy(
+                cachedProfileUsername = username?.takeIf { u -> u.isNotBlank() },
+                cachedProfileDisplayName = displayName?.takeIf { d -> d.isNotBlank() },
+                cachedProfileAvatarUrl = avatarUrl?.takeIf { a -> a.isNotBlank() }
+            )
+        }
+    }
+
+    suspend fun clearCachedProfile() {
+        dataStore.updateData {
+            it.copy(
+                cachedProfileUsername = null,
+                cachedProfileDisplayName = null,
+                cachedProfileAvatarUrl = null
+            )
         }
     }
 }

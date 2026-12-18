@@ -33,6 +33,7 @@ data class AuthUiState(
     val isAuthenticated: Boolean = false,
     val isLoading: Boolean = false,
     val user: ItchUserDto? = null,
+    val isProfileOffline: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
     val canInstallUnknownApps: Boolean = false,
     val appVersionName: String = "",
@@ -89,6 +90,8 @@ class AuthViewModel @Inject constructor(
     private val _launchAuthUrl = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val launchAuthUrl: SharedFlow<String> = _launchAuthUrl.asSharedFlow()
 
+    private var hasFetchedFreshProfile = false
+
     init {
         viewModelScope.launch {
             appUpdateRepository.state.collect { updateState ->
@@ -104,16 +107,33 @@ class AuthViewModel @Inject constructor(
                 Triple(tokens.isAuthenticated, authError, prefs)
             }.collect { (isAuthed, authError, prefs) ->
                 val wasAuthed = _uiState.value.isAuthenticated
+                val cachedUser = if (isAuthed && !prefs.cachedProfileUsername.isNullOrBlank()) {
+                    ItchUserDto(
+                        username = prefs.cachedProfileUsername,
+                        displayName = prefs.cachedProfileDisplayName,
+                        coverUrl = prefs.cachedProfileAvatarUrl
+                    )
+                } else {
+                    null
+                }
                 _uiState.update { state ->
                     state.copy(
                         isAuthenticated = isAuthed,
                         preferences = prefs,
                         errorMessage = authError ?: state.errorMessage,
-                        user = if (isAuthed) state.user else null
+                        user = when {
+                            !isAuthed -> null
+                            state.user != null -> state.user
+                            else -> cachedUser
+                        },
+                        isProfileOffline = if (!isAuthed) false else state.isProfileOffline
                     )
                 }
-                if (isAuthed && (!wasAuthed || _uiState.value.user == null)) {
-                    refreshProfile()
+                if (!isAuthed) {
+                    hasFetchedFreshProfile = false
+                } else if (!wasAuthed || !hasFetchedFreshProfile) {
+                    hasFetchedFreshProfile = true
+                    refreshProfile(isManual = false)
                 }
             }
         }
@@ -123,7 +143,7 @@ class AuthViewModel @Inject constructor(
         when (event) {
             AuthUiEvent.SignInWithOAuth -> startOAuth()
             is AuthUiEvent.SignInWithApiKey -> signInWithApiKey(event.apiKey)
-            AuthUiEvent.RefreshProfile -> refreshProfile()
+            AuthUiEvent.RefreshProfile -> refreshProfile(isManual = true)
             AuthUiEvent.SignOut -> signOut()
             AuthUiEvent.DismissError -> {
                 authRepository.clearError()
@@ -261,8 +281,20 @@ class AuthViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             authRepository.savePersonalApiKey(apiKey)
                 .onSuccess { user ->
+                    hasFetchedFreshProfile = true
+                    userPreferencesStore.setCachedProfile(
+                        username = user.username,
+                        displayName = user.displayName,
+                        avatarUrl = user.resolvedAvatarUrl
+                    )
                     _uiState.update {
-                        it.copy(isLoading = false, isAuthenticated = true, user = user, errorMessage = null)
+                        it.copy(
+                            isLoading = false,
+                            isAuthenticated = true,
+                            user = user,
+                            isProfileOffline = false,
+                            errorMessage = null
+                        )
                     }
                 }
                 .onFailure { error ->
@@ -273,23 +305,56 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    private fun refreshProfile() {
+    private fun refreshProfile(isManual: Boolean) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             authRepository.fetchProfile()
                 .onSuccess { user ->
-                    _uiState.update { it.copy(isLoading = false, user = user, errorMessage = null) }
+                    userPreferencesStore.setCachedProfile(
+                        username = user.username,
+                        displayName = user.displayName,
+                        avatarUrl = user.resolvedAvatarUrl
+                    )
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            user = user,
+                            isProfileOffline = false,
+                            errorMessage = null
+                        )
+                    }
                 }
                 .onFailure { error ->
-                    _uiState.update { it.copy(isLoading = false, errorMessage = error.message) }
+                    _uiState.update { state ->
+                        val hasCached = state.user != null
+                        state.copy(
+                            isLoading = false,
+                            isProfileOffline = hasCached,
+                            errorMessage = if (hasCached) null else error.message,
+                            snackbarMessage = if (hasCached && isManual) {
+                                "Offline · Unable to refresh profile"
+                            } else {
+                                state.snackbarMessage
+                            }
+                        )
+                    }
                 }
         }
     }
 
     private fun signOut() {
         viewModelScope.launch {
+            hasFetchedFreshProfile = false
             authRepository.signOut()
-            _uiState.update { it.copy(isAuthenticated = false, user = null, errorMessage = null) }
+            userPreferencesStore.clearCachedProfile()
+            _uiState.update {
+                it.copy(
+                    isAuthenticated = false,
+                    user = null,
+                    isProfileOffline = false,
+                    errorMessage = null
+                )
+            }
         }
     }
 }
