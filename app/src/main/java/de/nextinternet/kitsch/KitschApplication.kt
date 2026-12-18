@@ -47,6 +47,7 @@ class KitschApplication : Application(), Configuration.Provider, SingletonImageL
         super.onCreate()
         registerActivityLifecycleCallbacks(appForegroundTracker)
         downloadNotificationManager.ensureChannels()
+        downloadRepository.registerNetworkMonitor(appScope)
         appScope.launch {
             runCatching { downloadRepository.reconcileInterruptedDownloads() }
         }

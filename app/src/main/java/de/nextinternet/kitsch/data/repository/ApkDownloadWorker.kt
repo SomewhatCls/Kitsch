@@ -19,9 +19,12 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -48,12 +51,13 @@ class ApkDownloadWorker @AssistedInject constructor(
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         downloadNotificationManager.ensureChannels()
+        val taskId = inputData.getString(KEY_TASK_ID)?.takeIf { it.isNotBlank() } ?: id.toString()
         val title = inputData.getString(KEY_TITLE) ?: "Game"
-        return createForegroundInfo(workId = id.toString(), title = title)
+        return createForegroundInfo(workId = taskId, title = title)
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val workId = id.toString()
+        val workId = inputData.getString(KEY_TASK_ID)?.takeIf { it.isNotBlank() } ?: id.toString()
         val gameId = inputData.getLong(KEY_GAME_ID, 0L)
         val gameUrl = inputData.getString(KEY_GAME_URL).orEmpty()
         val uploadId = inputData.getLong(KEY_UPLOAD_ID, 0L)
@@ -155,12 +159,37 @@ class ApkDownloadWorker @AssistedInject constructor(
                     .build()
 
                 val initialRequest = Request.Builder().url(uploadUrl).build()
-                val initialCall = downloadClient.newCall(initialRequest)
-                activeDownloadRegistry.register(workId) { initialCall.cancel() }
-                initialCall.execute().use { initialResponse ->
-                    handleDownloadResponse(
-                        response = initialResponse,
+                // Do not auto-follow 3xx redirects from api.itch.io so we can capture the
+                // signed CDN URL and request it with an HTTP Range header on resume.
+                val noRedirectClient = downloadClient.newBuilder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build()
+                val initialCall = noRedirectClient.newCall(initialRequest)
+                var redirectUrl: String? = null
+                val initialOutcome = executeCancellableCall(initialCall, workId) { initialResponse ->
+                    if (initialResponse.isRedirect) {
+                        val location = initialResponse.header("Location")
+                        redirectUrl = location?.let { initialResponse.request.url.resolve(it)?.toString() }
+                        null
+                    } else {
+                        handleDownloadResponse(
+                            response = initialResponse,
+                            downloadClient = downloadClient,
+                            targetFile = tempDownloadFile,
+                            workId = workId,
+                            title = title,
+                            knownTotalBytes = knownTotalBytes,
+                            onTotalBytesKnown = { knownTotalBytes = it }
+                        )
+                    }
+                }
+                initialOutcome ?: run {
+                    val targetUrl = redirectUrl
+                        ?: error("Download redirect missing Location header")
+                    executeResumableRequest(
                         downloadClient = downloadClient,
+                        url = targetUrl,
                         targetFile = tempDownloadFile,
                         workId = workId,
                         title = title,
@@ -177,15 +206,20 @@ class ApkDownloadWorker @AssistedInject constructor(
                     return@withContext Result.success()
                 }
                 is DownloadOutcome.Paused -> {
-                    downloadNotificationManager.cancelProgress(workId)
-                    val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
-                    downloadTaskDao.updatePaused(
-                        workId = workId,
-                        bytesDownloaded = savedBytes,
-                        totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
-                        errorMessage = PAUSED_MESSAGE,
-                        updatedAtMillis = System.currentTimeMillis()
-                    )
+                    withContext(NonCancellable) {
+                        downloadNotificationManager.cancelProgress(workId)
+                        val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
+                        downloadTaskDao.updatePaused(
+                            workId = workId,
+                            bytesDownloaded = savedBytes,
+                            totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
+                            errorMessage = PAUSED_MESSAGE,
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                    }
+                    if (isStopped) {
+                        throw CancellationException("Download paused due to WorkManager stop")
+                    }
                     return@withContext Result.retry()
                 }
                 is DownloadOutcome.NeedsWebCapture -> {
@@ -304,24 +338,32 @@ class ApkDownloadWorker @AssistedInject constructor(
                 }
             }
             throw e
-        } catch (_: IOException) {
+        } catch (e: IOException) {
             // Transient connectivity loss (Wi-Fi dropped, socket reset, DNS/timeout),
-            // or user-initiated cancellation aborting the active OkHttp Call.
-            downloadNotificationManager.cancelProgress(workId)
-            val currentStatus = runCatching { downloadTaskDao.getByWorkId(workId)?.status }.getOrNull()
-            if (currentStatus == null || currentStatus == "CANCELLED" || activeDownloadRegistry.isCancelled(workId)) {
-                runCatching { tempDownloadFile.delete() }
-                return@withContext Result.success()
+            // WorkManager coroutine cancellation aborting the OkHttp Call, or user cancel.
+            withContext(NonCancellable) {
+                downloadNotificationManager.cancelProgress(workId)
+                val currentStatus = runCatching { downloadTaskDao.getByWorkId(workId)?.status }.getOrNull()
+                if (currentStatus == null || currentStatus == "CANCELLED" || activeDownloadRegistry.isCancelled(workId)) {
+                    runCatching { tempDownloadFile.delete() }
+                    return@withContext Result.success()
+                }
+                val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
+                downloadTaskDao.updatePaused(
+                    workId = workId,
+                    bytesDownloaded = savedBytes,
+                    totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
+                    errorMessage = PAUSED_MESSAGE,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+                // If WorkManager stopped this worker (e.g. network constraint lost), rethrow
+                // CancellationException so WorkManager reschedules immediately with zero backoff
+                // as soon as connectivity returns.
+                if (isStopped) {
+                    throw CancellationException("Download paused due to WorkManager stop", e)
+                }
+                Result.retry()
             }
-            val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
-            downloadTaskDao.updatePaused(
-                workId = workId,
-                bytesDownloaded = savedBytes,
-                totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
-                errorMessage = PAUSED_MESSAGE,
-                updatedAtMillis = System.currentTimeMillis()
-            )
-            Result.retry()
         } catch (e: Exception) {
             downloadNotificationManager.cancelProgress(workId)
             downloadTaskDao.updateResult(
@@ -373,17 +415,16 @@ class ApkDownloadWorker @AssistedInject constructor(
             return DownloadOutcome.Cancelled
         }
         val call = downloadClient.newCall(requestBuilder.build())
-        activeDownloadRegistry.register(workId) { call.cancel() }
-        return call.execute().use { response ->
+        return executeCancellableCall(call, workId) { response ->
             if (response.code == 416 && existingBytes > 0L) {
                 val remoteTotal = parseTotalBytesFromContentRange(response.header("Content-Range"))
                 if (remoteTotal != null && existingBytes == remoteTotal) {
                     onTotalBytesKnown(remoteTotal)
-                    return DownloadOutcome.Completed
+                    return@executeCancellableCall DownloadOutcome.Completed
                 }
                 // File size changed or partial file is corrupt: restart cleanly from byte 0
                 targetFile.delete()
-                return executeResumableRequest(
+                return@executeCancellableCall executeResumableRequest(
                     downloadClient = downloadClient,
                     url = url,
                     targetFile = targetFile,
@@ -406,6 +447,30 @@ class ApkDownloadWorker @AssistedInject constructor(
                 onTotalBytesKnown = onTotalBytesKnown,
                 requestedRangeOffset = existingBytes
             )
+        }
+    }
+
+    /**
+     * Executes an OkHttp [Call] while binding its lifecycle to both [ActiveDownloadRegistry]
+     * (user cancel) and the worker's coroutine [Job] (WorkManager stop / network loss).
+     * Cancelling the call unblocks `call.execute()` / `input.read()` immediately instead of
+     * hanging until `readTimeout` expires.
+     */
+    private suspend fun <T> executeCancellableCall(
+        call: Call,
+        workId: String,
+        block: suspend (Response) -> T
+    ): T {
+        activeDownloadRegistry.register(workId) { call.cancel() }
+        val completionHandle = currentCoroutineContext()[Job]?.invokeOnCompletion {
+            call.cancel()
+        }
+        return try {
+            call.execute().use { response ->
+                block(response)
+            }
+        } finally {
+            completionHandle?.dispose()
         }
     }
 
@@ -580,6 +645,7 @@ class ApkDownloadWorker @AssistedInject constructor(
     companion object {
         const val STATUS_NEEDS_WEB_CAPTURE = "NEEDS_WEB_CAPTURE"
         const val PAUSED_MESSAGE = "Paused · Waiting for connection"
+        const val KEY_TASK_ID = "task_id"
         const val KEY_GAME_ID = "game_id"
         const val KEY_GAME_URL = "game_url"
         const val KEY_UPLOAD_ID = "upload_id"

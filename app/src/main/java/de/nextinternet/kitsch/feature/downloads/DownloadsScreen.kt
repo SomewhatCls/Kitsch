@@ -28,12 +28,15 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -195,6 +198,7 @@ fun DownloadsScreen(
                             }
                         },
                         onInstall = { viewModel.onEvent(DownloadsUiEvent.InstallTask(task)) },
+                        onResume = { viewModel.onEvent(DownloadsUiEvent.ResumeTask(task)) },
                         onCancel = { viewModel.onEvent(DownloadsUiEvent.CancelTask(task.workId)) },
                         onRemove = { viewModel.onEvent(DownloadsUiEvent.RemoveTask(task.workId)) }
                     )
@@ -210,6 +214,7 @@ private fun DownloadTaskCard(
     task: DownloadTaskEntity,
     onClick: () -> Unit,
     onInstall: () -> Unit,
+    onResume: () -> Unit,
     onCancel: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -311,11 +316,27 @@ private fun DownloadTaskCard(
                 } else {
                     ""
                 }
-                Text(
-                    text = "${progressPrefix}${task.errorMessage ?: "Paused · Waiting for connection"}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "${progressPrefix}${task.errorMessage ?: "Paused · Waiting for connection"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(onClick = onResume) {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Resume")
+                    }
+                }
             } else if (isActive) {
                 val progress = if (task.status == "DOWNLOADING" && task.totalBytes > 0L) {
                     (task.bytesDownloaded.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
@@ -385,11 +406,29 @@ private fun DownloadTaskCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                Text(
-                    text = task.errorMessage ?: task.status,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = task.errorMessage ?: task.status,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (task.status == "FAILED" || task.status == "CANCELLED") {
+                        FilledTonalButton(onClick = onResume) {
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Retry")
+                        }
+                    }
+                }
             }
         }
     }

@@ -42,4 +42,14 @@ class ApkDownloadWorkerHelperTest {
         registry.register("work-b") { cancelledB = true }
         assertTrue(cancelledB)
     }
+
+    @Test
+    fun `ActiveDownloadRegistry pauseAllActive aborts active call without marking cancelled`() {
+        val registry = ActiveDownloadRegistry()
+        var aborted = false
+        registry.register("work-p") { aborted = true }
+        registry.pauseAllActive()
+        assertTrue(aborted)
+        assertFalse(registry.isCancelled("work-p"))
+    }
 }

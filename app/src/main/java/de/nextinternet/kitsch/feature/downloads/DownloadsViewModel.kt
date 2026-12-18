@@ -25,6 +25,7 @@ data class DownloadsUiState(
 
 sealed interface DownloadsUiEvent {
     data class InstallTask(val task: DownloadTaskEntity) : DownloadsUiEvent
+    data class ResumeTask(val task: DownloadTaskEntity) : DownloadsUiEvent
     data class CancelTask(val workId: String) : DownloadsUiEvent
     data class RemoveTask(val workId: String) : DownloadsUiEvent
     data object ClearAll : DownloadsUiEvent
@@ -68,6 +69,15 @@ class DownloadsViewModel @Inject constructor(
     fun onEvent(event: DownloadsUiEvent) {
         when (event) {
             is DownloadsUiEvent.InstallTask -> installTask(event.task)
+            is DownloadsUiEvent.ResumeTask -> {
+                viewModelScope.launch {
+                    downloadRepository.resumeDownload(event.task.workId).onFailure { error ->
+                        _uiState.update {
+                            it.copy(snackbarMessage = error.message ?: "Unable to resume download")
+                        }
+                    }
+                }
+            }
             is DownloadsUiEvent.CancelTask -> {
                 viewModelScope.launch { downloadRepository.cancelDownload(event.workId) }
             }
