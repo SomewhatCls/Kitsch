@@ -1288,7 +1288,7 @@ private fun InstalledGamesList(
                                 enabled = !isUpdating,
                                 border = ButtonDefaults.outlinedButtonBorder(enabled = !isUpdating),
                                 colors = IconButtonDefaults.outlinedIconButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.primary
+                                    contentColor = ButtonDefaults.outlinedButtonColors().contentColor
                                 )
                             ) {
                                 Icon(
