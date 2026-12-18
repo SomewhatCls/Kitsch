@@ -1,0 +1,778 @@
+package de.nextinternet.kitsch.feature.library
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import de.nextinternet.kitsch.core.database.DownloadTaskEntity
+import de.nextinternet.kitsch.core.installer.ApkInstaller
+import de.nextinternet.kitsch.core.installer.InstallEventBus
+import de.nextinternet.kitsch.core.installer.InstallOutcome
+import de.nextinternet.kitsch.data.auth.EncryptedAuthTokenStore
+import de.nextinternet.kitsch.data.repository.AvailableGameUpdate
+import de.nextinternet.kitsch.data.repository.CachedGameTags
+import de.nextinternet.kitsch.data.repository.CachedGameThemes
+import de.nextinternet.kitsch.data.repository.DownloadRepository
+import de.nextinternet.kitsch.data.repository.LibraryRepository
+import de.nextinternet.kitsch.data.settings.UserPreferencesStore
+import de.nextinternet.kitsch.domain.model.CollectionSummary
+import de.nextinternet.kitsch.domain.model.GameSummary
+import de.nextinternet.kitsch.domain.model.InstalledGameItem
+import de.nextinternet.kitsch.domain.model.OwnedGameItem
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+enum class LibraryTab(val label: String) {
+    OWNED("Owned"),
+    COLLECTIONS("Collections"),
+    INSTALLED("Installed")
+}
+
+enum class LibrarySort(val label: String) {
+    RECENT("Recent"),
+    NAME("Name"),
+    SIZE("Size")
+}
+
+data class PendingExternalLibraryUpdate(
+    val game: InstalledGameItem,
+    val update: AvailableGameUpdate
+)
+
+data class LibraryUiState(
+    val selectedTab: LibraryTab = LibraryTab.INSTALLED,
+    val isAuthenticated: Boolean = false,
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val searchQuery: String = "",
+    val selectedTags: List<String> = emptyList(),
+    val selectedSort: LibrarySort = LibrarySort.RECENT,
+    val sortAscending: Boolean = false,
+    val showFilterSheet: Boolean = false,
+    val ownedGames: List<OwnedGameItem> = emptyList(),
+    val collections: List<CollectionSummary> = emptyList(),
+    val selectedCollection: CollectionSummary? = null,
+    val collectionGames: List<GameSummary> = emptyList(),
+    val installedGames: List<InstalledGameItem> = emptyList(),
+    val selectedPackageNames: Set<String> = emptySet(),
+    val expandedLibraryView: Boolean = true,
+    val enableLibraryCardRecoloring: Boolean = true,
+    val cachedGameThemes: CachedGameThemes = CachedGameThemes(),
+    val cachedGameTags: CachedGameTags = CachedGameTags(),
+    val isCheckingAllUpdates: Boolean = false,
+    val checkingUpdateGameIds: Set<Long> = emptySet(),
+    val availableUpdates: Map<Long, AvailableGameUpdate> = emptyMap(),
+    val activeUpdateTasks: Map<Long, DownloadTaskEntity> = emptyMap(),
+    val pendingExternalUpdate: PendingExternalLibraryUpdate? = null,
+    val showPullToRefreshHint: Boolean = false,
+    val errorMessage: String? = null,
+    val snackbarMessage: String? = null
+) {
+    val isSelectionMode: Boolean
+        get() = selectedPackageNames.isNotEmpty()
+
+    val selectedStorageBytes: Long
+        get() = installedGames
+            .asSequence()
+            .filter { it.packageName in selectedPackageNames }
+            .sumOf { it.installedSizeBytes }
+
+    val availableLibraryTags: List<String>
+        get() {
+            val tags = LinkedHashSet<String>()
+            for (game in installedGames) {
+                tags.addAll(cachedGameTags.resolve(game.gameId, game.gameUrl))
+            }
+            for (owned in ownedGames) {
+                tags.addAll(cachedGameTags.resolve(owned.game.id, owned.game.url))
+            }
+            for (game in collectionGames) {
+                tags.addAll(cachedGameTags.resolve(game.id, game.url))
+            }
+            return tags.sorted()
+        }
+
+    val displayedInstalledGames: List<InstalledGameItem>
+        get() {
+            val query = searchQuery.trim()
+            val filtered = installedGames.filter { game ->
+                val gameTags = cachedGameTags.resolve(game.gameId, game.gameUrl)
+                val matchesQuery = query.isBlank() ||
+                    game.title.contains(query, ignoreCase = true) ||
+                    game.packageName.contains(query, ignoreCase = true) ||
+                    gameTags.any { it.contains(query, ignoreCase = true) }
+                val matchesTags = selectedTags.isEmpty() ||
+                    selectedTags.all { tag -> tag in gameTags }
+                matchesQuery && matchesTags
+            }
+            return when (selectedSort) {
+                LibrarySort.RECENT -> if (sortAscending) filtered.reversed() else filtered
+                LibrarySort.NAME -> if (sortAscending) {
+                    filtered.sortedBy { it.title.lowercase() }
+                } else {
+                    filtered.sortedByDescending { it.title.lowercase() }
+                }
+                LibrarySort.SIZE -> if (sortAscending) {
+                    filtered.sortedWith(
+                        compareBy<InstalledGameItem> { it.installedSizeBytes }
+                            .thenBy { it.title.lowercase() }
+                    )
+                } else {
+                    filtered.sortedWith(
+                        compareByDescending<InstalledGameItem> { it.installedSizeBytes }
+                            .thenBy { it.title.lowercase() }
+                    )
+                }
+            }
+        }
+
+    val displayedOwnedGames: List<OwnedGameItem>
+        get() {
+            val query = searchQuery.trim()
+            val installedSizes = installedGames.associate { it.gameId to it.installedSizeBytes }
+            val filtered = ownedGames.filter { item ->
+                val game = item.game
+                val gameTags = cachedGameTags.resolve(game.id, game.url)
+                val matchesQuery = query.isBlank() ||
+                    game.title.contains(query, ignoreCase = true) ||
+                    game.author.contains(query, ignoreCase = true) ||
+                    gameTags.any { it.contains(query, ignoreCase = true) }
+                val matchesTags = selectedTags.isEmpty() ||
+                    selectedTags.all { tag -> tag in gameTags }
+                matchesQuery && matchesTags
+            }
+            return when (selectedSort) {
+                LibrarySort.RECENT -> if (sortAscending) filtered.reversed() else filtered
+                LibrarySort.NAME -> if (sortAscending) {
+                    filtered.sortedBy { it.game.title.lowercase() }
+                } else {
+                    filtered.sortedByDescending { it.game.title.lowercase() }
+                }
+                LibrarySort.SIZE -> if (sortAscending) {
+                    filtered.sortedWith(
+                        compareBy<OwnedGameItem> { installedSizes[it.game.id] ?: 0L }
+                            .thenBy { it.game.title.lowercase() }
+                    )
+                } else {
+                    filtered.sortedWith(
+                        compareByDescending<OwnedGameItem> { installedSizes[it.game.id] ?: 0L }
+                            .thenBy { it.game.title.lowercase() }
+                    )
+                }
+            }
+        }
+
+    val displayedCollectionGames: List<GameSummary>
+        get() {
+            val query = searchQuery.trim()
+            val installedSizes = installedGames.associate { it.gameId to it.installedSizeBytes }
+            val filtered = collectionGames.filter { game ->
+                val gameTags = cachedGameTags.resolve(game.id, game.url)
+                val matchesQuery = query.isBlank() ||
+                    game.title.contains(query, ignoreCase = true) ||
+                    game.author.contains(query, ignoreCase = true) ||
+                    gameTags.any { it.contains(query, ignoreCase = true) }
+                val matchesTags = selectedTags.isEmpty() ||
+                    selectedTags.all { tag -> tag in gameTags }
+                matchesQuery && matchesTags
+            }
+            return when (selectedSort) {
+                LibrarySort.RECENT -> if (sortAscending) filtered.reversed() else filtered
+                LibrarySort.NAME -> if (sortAscending) {
+                    filtered.sortedBy { it.title.lowercase() }
+                } else {
+                    filtered.sortedByDescending { it.title.lowercase() }
+                }
+                LibrarySort.SIZE -> if (sortAscending) {
+                    filtered.sortedWith(
+                        compareBy<GameSummary> { installedSizes[it.id] ?: 0L }
+                            .thenBy { it.title.lowercase() }
+                    )
+                } else {
+                    filtered.sortedWith(
+                        compareByDescending<GameSummary> { installedSizes[it.id] ?: 0L }
+                            .thenBy { it.title.lowercase() }
+                    )
+                }
+            }
+        }
+}
+
+sealed interface LibraryUiEvent {
+    data class SelectTab(val tab: LibraryTab) : LibraryUiEvent
+    data class SearchQueryChanged(val query: String) : LibraryUiEvent
+    data class SelectSort(val sort: LibrarySort) : LibraryUiEvent
+    data object ToggleSortDirection : LibraryUiEvent
+    data class ToggleTag(val tag: String) : LibraryUiEvent
+    data object ClearTags : LibraryUiEvent
+    data object OpenFilterSheet : LibraryUiEvent
+    data object DismissFilterSheet : LibraryUiEvent
+    data object DismissPullToRefreshHint : LibraryUiEvent
+    data object Refresh : LibraryUiEvent
+    data object SyncInstalled : LibraryUiEvent
+    data class ToggleSelectPackage(val packageName: String) : LibraryUiEvent
+    data object SelectAllInstalled : LibraryUiEvent
+    data object ClearSelection : LibraryUiEvent
+    data class OpenCollection(val collection: CollectionSummary) : LibraryUiEvent
+    data object CloseCollection : LibraryUiEvent
+    data object CheckUpdates : LibraryUiEvent
+    data class CheckGameUpdate(val game: InstalledGameItem) : LibraryUiEvent
+    data class UpdateGame(val game: InstalledGameItem) : LibraryUiEvent
+    data object UpdateAll : LibraryUiEvent
+    data class InstallUpdateTask(val task: DownloadTaskEntity) : LibraryUiEvent
+    data object ConfirmExternalUpdate : LibraryUiEvent
+    data object DismissExternalUpdate : LibraryUiEvent
+    data class ReportUninstallBatchResult(val packagesWithBytes: Map<String, Long>) : LibraryUiEvent
+    data object ClearSnackbar : LibraryUiEvent
+}
+
+sealed interface LibraryEffect {
+    data object RequestUnknownSourcesPermission : LibraryEffect
+    data object NavigateToAuth : LibraryEffect
+}
+
+@HiltViewModel
+class LibraryViewModel @Inject constructor(
+    private val libraryRepository: LibraryRepository,
+    private val downloadRepository: DownloadRepository,
+    private val apkInstaller: ApkInstaller,
+    private val installEventBus: InstallEventBus,
+    private val tokenStore: EncryptedAuthTokenStore,
+    private val userPreferencesStore: UserPreferencesStore
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(LibraryUiState())
+    val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
+
+    private val _effects = MutableSharedFlow<LibraryEffect>(extraBufferCapacity = 2)
+    val effects: SharedFlow<LibraryEffect> = _effects.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            userPreferencesStore.preferences.collect { prefs ->
+                val persistedSort = LibrarySort.entries
+                    .firstOrNull { it.name == prefs.librarySort }
+                    ?: LibrarySort.RECENT
+                _uiState.update {
+                    it.copy(
+                        expandedLibraryView = !prefs.compactLibraryView,
+                        enableLibraryCardRecoloring = prefs.enableLibraryCardRecoloring,
+                        selectedSort = persistedSort,
+                        sortAscending = prefs.librarySortAscending,
+                        showPullToRefreshHint = !prefs.hasSeenLibraryPullToRefreshHint
+                    )
+                }
+                if (prefs.enableLibraryCardRecoloring) {
+                    viewModelScope.launch { libraryRepository.backfillMissingInstalledThemes() }
+                }
+            }
+        }
+        viewModelScope.launch {
+            libraryRepository.observeCachedGameMetadata().collect { metadata ->
+                _uiState.update {
+                    it.copy(
+                        cachedGameThemes = metadata.themes,
+                        cachedGameTags = metadata.tags
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            libraryRepository.syncInstalledGames()
+        }
+        viewModelScope.launch {
+            libraryRepository.observeInstalledGames().collect { installed ->
+                val validPackages = installed.map { it.packageName }.toSet()
+                val validGameIds = installed.map { it.gameId }.toSet()
+                _uiState.update { state ->
+                    state.copy(
+                        installedGames = installed,
+                        selectedPackageNames = state.selectedPackageNames.intersect(validPackages),
+                        availableUpdates = state.availableUpdates.filterKeys { it in validGameIds }
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            downloadRepository.observeAllDownloads().collect { tasks ->
+                val relevantStatuses = setOf(
+                    "QUEUED",
+                    "RESOLVING",
+                    "DOWNLOADING",
+                    "PAUSED",
+                    "UNPACKING",
+                    "INSTALLING",
+                    "COMPLETED"
+                )
+                val latestByGame = LinkedHashMap<Long, DownloadTaskEntity>()
+                for (task in tasks) {
+                    if (task.gameId > 0L && task.status in relevantStatuses && !latestByGame.containsKey(task.gameId)) {
+                        latestByGame[task.gameId] = task
+                    }
+                }
+                _uiState.update { it.copy(activeUpdateTasks = latestByGame) }
+            }
+        }
+        viewModelScope.launch {
+            installEventBus.events.collect { outcome ->
+                when (outcome) {
+                    is InstallOutcome.Success -> {
+                        if (outcome.gameId == de.nextinternet.kitsch.core.installer.InstallResultReceiver.SELF_UPDATE_GAME_ID) {
+                            return@collect
+                        }
+                        libraryRepository.syncInstalledGames()
+                        _uiState.update { state ->
+                            val shouldNotifyUpdate = outcome.isUpdate || outcome.gameId in state.availableUpdates
+                            val updatedTitle = state.installedGames.firstOrNull {
+                                it.packageName == outcome.packageName ||
+                                    (outcome.gameId > 0L && it.gameId == outcome.gameId)
+                            }?.title
+                            state.copy(
+                                availableUpdates = state.availableUpdates - outcome.gameId,
+                                snackbarMessage = if (shouldNotifyUpdate) {
+                                    "Updated ${updatedTitle ?: outcome.packageName}"
+                                } else {
+                                    state.snackbarMessage
+                                }
+                            )
+                        }
+                    }
+                    is InstallOutcome.Failure -> {
+                        _uiState.update { it.copy(snackbarMessage = outcome.message) }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            tokenStore.tokensFlow.collect { tokens ->
+                val isAuthed = tokens.isAuthenticated
+                _uiState.update { it.copy(isAuthenticated = isAuthed) }
+                if (isAuthed) {
+                    refreshRemoteLibrary(isPullRefresh = false)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            ownedGames = emptyList(),
+                            collections = emptyList(),
+                            selectedCollection = null,
+                            collectionGames = emptyList()
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onEvent(event: LibraryUiEvent) {
+        when (event) {
+            is LibraryUiEvent.SelectTab -> {
+                _uiState.update {
+                    it.copy(
+                        selectedTab = event.tab,
+                        selectedPackageNames = emptySet()
+                    )
+                }
+                if (event.tab == LibraryTab.INSTALLED) {
+                    viewModelScope.launch { libraryRepository.syncInstalledGames() }
+                } else if (_uiState.value.isAuthenticated) {
+                    refreshRemoteLibrary(isPullRefresh = false)
+                }
+            }
+            is LibraryUiEvent.SearchQueryChanged -> {
+                _uiState.update { it.copy(searchQuery = event.query) }
+            }
+            is LibraryUiEvent.SelectSort -> {
+                val current = _uiState.value
+                val nextAscending = if (current.selectedSort == event.sort) {
+                    !current.sortAscending
+                } else {
+                    event.sort == LibrarySort.NAME
+                }
+                _uiState.update {
+                    it.copy(
+                        selectedSort = event.sort,
+                        sortAscending = nextAscending
+                    )
+                }
+                viewModelScope.launch {
+                    userPreferencesStore.setLibrarySort(event.sort.name, nextAscending)
+                }
+            }
+            LibraryUiEvent.ToggleSortDirection -> {
+                val current = _uiState.value
+                val nextAscending = !current.sortAscending
+                _uiState.update { it.copy(sortAscending = nextAscending) }
+                viewModelScope.launch {
+                    userPreferencesStore.setLibrarySort(current.selectedSort.name, nextAscending)
+                }
+            }
+            is LibraryUiEvent.ToggleTag -> {
+                val normalized = event.tag
+                    .trim()
+                    .lowercase()
+                    .removePrefix("#")
+                    .replace(Regex("[^a-z0-9]+"), "-")
+                    .trim('-')
+                if (normalized.isNotBlank()) {
+                    _uiState.update { state ->
+                        val next = if (normalized in state.selectedTags) {
+                            state.selectedTags - normalized
+                        } else {
+                            state.selectedTags + normalized
+                        }
+                        state.copy(selectedTags = next)
+                    }
+                }
+            }
+            LibraryUiEvent.ClearTags -> {
+                _uiState.update { it.copy(selectedTags = emptyList()) }
+            }
+            LibraryUiEvent.OpenFilterSheet -> {
+                _uiState.update { it.copy(showFilterSheet = true) }
+            }
+            LibraryUiEvent.DismissFilterSheet -> {
+                _uiState.update { it.copy(showFilterSheet = false) }
+            }
+            LibraryUiEvent.DismissPullToRefreshHint -> {
+                _uiState.update { it.copy(showPullToRefreshHint = false) }
+                viewModelScope.launch {
+                    userPreferencesStore.setHasSeenLibraryPullToRefreshHint(true)
+                }
+            }
+            LibraryUiEvent.Refresh -> {
+                if (_uiState.value.showPullToRefreshHint) {
+                    _uiState.update { it.copy(showPullToRefreshHint = false) }
+                    viewModelScope.launch {
+                        userPreferencesStore.setHasSeenLibraryPullToRefreshHint(true)
+                    }
+                }
+                if (_uiState.value.selectedTab == LibraryTab.INSTALLED) {
+                    viewModelScope.launch { libraryRepository.syncInstalledGames() }
+                    checkForUpdates()
+                } else {
+                    refreshRemoteLibrary(isPullRefresh = true)
+                }
+            }
+            LibraryUiEvent.SyncInstalled -> {
+                viewModelScope.launch { libraryRepository.syncInstalledGames() }
+            }
+            is LibraryUiEvent.ToggleSelectPackage -> {
+                _uiState.update { state ->
+                    val next = if (event.packageName in state.selectedPackageNames) {
+                        state.selectedPackageNames - event.packageName
+                    } else {
+                        state.selectedPackageNames + event.packageName
+                    }
+                    state.copy(selectedPackageNames = next)
+                }
+            }
+            LibraryUiEvent.SelectAllInstalled -> {
+                _uiState.update { state ->
+                    val all = state.installedGames.map { it.packageName }.toSet()
+                    val next = if (state.selectedPackageNames.size == all.size) emptySet() else all
+                    state.copy(selectedPackageNames = next)
+                }
+            }
+            LibraryUiEvent.ClearSelection -> {
+                _uiState.update { it.copy(selectedPackageNames = emptySet()) }
+            }
+            is LibraryUiEvent.OpenCollection -> openCollection(event.collection)
+            LibraryUiEvent.CloseCollection -> {
+                _uiState.update { it.copy(selectedCollection = null, collectionGames = emptyList()) }
+            }
+            LibraryUiEvent.CheckUpdates -> checkForUpdates()
+            is LibraryUiEvent.CheckGameUpdate -> checkForSingleGameUpdate(event.game)
+            is LibraryUiEvent.UpdateGame -> startUpdateForGame(event.game)
+            LibraryUiEvent.UpdateAll -> startAllUpdates()
+            is LibraryUiEvent.InstallUpdateTask -> installTask(event.task)
+            LibraryUiEvent.ConfirmExternalUpdate -> {
+                val pending = _uiState.value.pendingExternalUpdate ?: return
+                _uiState.update { it.copy(pendingExternalUpdate = null) }
+                enqueueUpdateDownload(pending.game, pending.update)
+            }
+            LibraryUiEvent.DismissExternalUpdate -> {
+                _uiState.update { it.copy(pendingExternalUpdate = null) }
+            }
+            is LibraryUiEvent.ReportUninstallBatchResult -> {
+                reportUninstallBatchResult(event.packagesWithBytes)
+            }
+            LibraryUiEvent.ClearSnackbar -> _uiState.update { it.copy(snackbarMessage = null) }
+        }
+    }
+
+    private fun reportUninstallBatchResult(packagesWithBytes: Map<String, Long>) {
+        if (packagesWithBytes.isEmpty()) return
+        viewModelScope.launch {
+            libraryRepository.syncInstalledGames()
+            var uninstalledCount = 0
+            var freedBytes = 0L
+            for ((pkg, bytes) in packagesWithBytes) {
+                if (!libraryRepository.isPackageInstalled(pkg)) {
+                    uninstalledCount++
+                    freedBytes += bytes
+                }
+            }
+            if (uninstalledCount > 0) {
+                val gameLabel = if (uninstalledCount == 1) "1 game" else "$uninstalledCount games"
+                val message = if (freedBytes > 0L) {
+                    "Uninstalled $gameLabel · Freed ${formatStorageSize(freedBytes)}"
+                } else {
+                    "Uninstalled $gameLabel"
+                }
+                _uiState.update { it.copy(snackbarMessage = message) }
+            }
+        }
+    }
+
+    private fun refreshRemoteLibrary(isPullRefresh: Boolean) {
+        if (!_uiState.value.isAuthenticated) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = !isPullRefresh,
+                    isRefreshing = isPullRefresh,
+                    errorMessage = null
+                )
+            }
+            val ownedResult = libraryRepository.fetchOwnedGames()
+            val collectionsResult = libraryRepository.fetchCollections()
+            _uiState.update { state ->
+                state.copy(
+                    isLoading = false,
+                    isRefreshing = false,
+                    ownedGames = ownedResult.getOrDefault(state.ownedGames),
+                    collections = collectionsResult.getOrDefault(state.collections),
+                    errorMessage = ownedResult.exceptionOrNull()?.message
+                        ?: collectionsResult.exceptionOrNull()?.message
+                )
+            }
+        }
+    }
+
+    private fun openCollection(collection: CollectionSummary) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(selectedCollection = collection, isLoading = true, errorMessage = null)
+            }
+            libraryRepository.fetchCollectionGames(collection.id)
+                .onSuccess { games ->
+                    _uiState.update { it.copy(collectionGames = games, isLoading = false) }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(isLoading = false, errorMessage = error.message) }
+                }
+        }
+    }
+
+    private fun checkForUpdates() {
+        if (_uiState.value.isCheckingAllUpdates) return
+        viewModelScope.launch {
+            val installed = _uiState.value.installedGames
+            val isAuthed = _uiState.value.isAuthenticated
+            val batchIds = installed.map { it.gameId }.toSet()
+            _uiState.update {
+                it.copy(
+                    isRefreshing = true,
+                    isCheckingAllUpdates = true,
+                    checkingUpdateGameIds = it.checkingUpdateGameIds + batchIds
+                )
+            }
+            var foundCount = 0
+            try {
+                for (game in installed) {
+                    val update = libraryRepository.checkForGameUpdate(game, isAuthenticated = isAuthed)
+                    if (update != null) foundCount++
+                    _uiState.update { state ->
+                        val nextUpdates = if (update != null) {
+                            state.availableUpdates + (game.gameId to update)
+                        } else {
+                            state.availableUpdates - game.gameId
+                        }
+                        state.copy(
+                            checkingUpdateGameIds = state.checkingUpdateGameIds - game.gameId,
+                            availableUpdates = nextUpdates
+                        )
+                    }
+                }
+                val message = when {
+                    installed.isEmpty() -> null
+                    foundCount == 0 -> "All games are up to date"
+                    foundCount == 1 -> "1 update available"
+                    else -> "$foundCount updates available"
+                }
+                _uiState.update { it.copy(snackbarMessage = message) }
+            } finally {
+                _uiState.update {
+                    it.copy(
+                        isRefreshing = false,
+                        isCheckingAllUpdates = false,
+                        checkingUpdateGameIds = it.checkingUpdateGameIds - batchIds
+                    )
+                }
+            }
+        }
+    }
+
+    private fun checkForSingleGameUpdate(game: InstalledGameItem) {
+        if (game.gameId in _uiState.value.checkingUpdateGameIds) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds + game.gameId) }
+            val update = try {
+                libraryRepository.checkForGameUpdate(
+                    installed = game,
+                    isAuthenticated = _uiState.value.isAuthenticated
+                )
+            } finally {
+                _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds - game.gameId) }
+            }
+            _uiState.update { state ->
+                val nextUpdates = if (update != null) {
+                    state.availableUpdates + (game.gameId to update)
+                } else {
+                    state.availableUpdates - game.gameId
+                }
+                val message = if (update != null) {
+                    "Update available for ${game.title}"
+                } else {
+                    "${game.title} is up to date"
+                }
+                state.copy(
+                    availableUpdates = nextUpdates,
+                    snackbarMessage = message
+                )
+            }
+        }
+    }
+
+    private fun startUpdateForGame(game: InstalledGameItem) {
+        val update = _uiState.value.availableUpdates[game.gameId] ?: return
+        if (!apkInstaller.canRequestPackageInstalls()) {
+            _effects.tryEmit(LibraryEffect.RequestUnknownSourcesPermission)
+            return
+        }
+        val upload = update.upload
+        if (upload == null) {
+            if (!_uiState.value.isAuthenticated) {
+                _effects.tryEmit(LibraryEffect.NavigateToAuth)
+            } else {
+                _uiState.update { it.copy(snackbarMessage = "Open game page to update") }
+            }
+            return
+        }
+        if (upload.isExternal) {
+            _uiState.update {
+                it.copy(pendingExternalUpdate = PendingExternalLibraryUpdate(game = game, update = update))
+            }
+            return
+        }
+        enqueueUpdateDownload(game, update)
+    }
+
+    private fun startAllUpdates() {
+        val state = _uiState.value
+        if (state.availableUpdates.isEmpty()) return
+        if (!apkInstaller.canRequestPackageInstalls()) {
+            _effects.tryEmit(LibraryEffect.RequestUnknownSourcesPermission)
+            return
+        }
+        val gamesById = state.installedGames.associateBy { it.gameId }
+        var startedCount = 0
+        var skippedExternal = 0
+        var needsAuth = false
+        for ((gameId, update) in state.availableUpdates) {
+            val game = gamesById[gameId] ?: continue
+            val existingTask = state.activeUpdateTasks[gameId]
+            if (existingTask != null && existingTask.status != "COMPLETED") continue
+            val upload = update.upload
+            if (upload == null) {
+                if (!state.isAuthenticated) needsAuth = true
+                continue
+            }
+            if (upload.isExternal) {
+                skippedExternal++
+                continue
+            }
+            enqueueUpdateDownload(game, update)
+            startedCount++
+        }
+        when {
+            startedCount > 0 && skippedExternal > 0 -> {
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = "Updating $startedCount game(s). Tap external updates individually to confirm."
+                    )
+                }
+            }
+            startedCount > 0 -> {
+                val label = if (startedCount == 1) "1 game" else "$startedCount games"
+                _uiState.update { it.copy(snackbarMessage = "Updating $label") }
+            }
+            skippedExternal > 0 -> {
+                val firstExternal = state.availableUpdates.entries.firstNotNullOfOrNull { (id, upd) ->
+                    val g = gamesById[id]
+                    if (g != null && upd.upload?.isExternal == true) {
+                        PendingExternalLibraryUpdate(g, upd)
+                    } else {
+                        null
+                    }
+                }
+                if (firstExternal != null) {
+                    _uiState.update { it.copy(pendingExternalUpdate = firstExternal) }
+                }
+            }
+            needsAuth -> _effects.tryEmit(LibraryEffect.NavigateToAuth)
+        }
+    }
+
+    private fun enqueueUpdateDownload(game: InstalledGameItem, update: AvailableGameUpdate) {
+        val upload = update.upload ?: return
+        viewModelScope.launch {
+            runCatching {
+                downloadRepository.enqueueDownload(
+                    gameId = game.gameId,
+                    gameUrl = game.gameUrl,
+                    title = game.title,
+                    coverUrl = game.coverUrl,
+                    upload = upload,
+                    downloadKeyId = update.downloadKeyId
+                )
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(snackbarMessage = error.message ?: "Failed to start update")
+                }
+            }
+        }
+    }
+
+    private fun installTask(task: DownloadTaskEntity) {
+        if (!apkInstaller.canRequestPackageInstalls()) {
+            _effects.tryEmit(LibraryEffect.RequestUnknownSourcesPermission)
+            return
+        }
+        val path = task.apkFilePath
+        if (path.isNullOrBlank()) {
+            _uiState.update { it.copy(snackbarMessage = "APK file is no longer available.") }
+            return
+        }
+        viewModelScope.launch {
+            apkInstaller.installApk(
+                apkFilePath = path,
+                gameId = task.gameId,
+                gameUrl = task.gameUrl,
+                title = task.title,
+                coverUrl = task.coverUrl,
+                uploadId = task.uploadId,
+                buildId = task.buildId,
+                channelName = task.channelName
+            ).onFailure { error ->
+                _uiState.update { it.copy(snackbarMessage = error.message ?: "Install failed") }
+            }
+        }
+    }
+}

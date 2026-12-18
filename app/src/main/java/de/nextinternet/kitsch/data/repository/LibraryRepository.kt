@@ -1,0 +1,441 @@
+package de.nextinternet.kitsch.data.repository
+
+import android.content.Context
+import android.content.pm.PackageManager
+import de.nextinternet.kitsch.core.database.GameDetailDao
+import de.nextinternet.kitsch.core.database.InstalledGameDao
+import de.nextinternet.kitsch.data.api.ItchApiService
+import de.nextinternet.kitsch.data.api.ItchGameDto
+import de.nextinternet.kitsch.data.scraper.RssCatalogParser
+import de.nextinternet.kitsch.domain.model.CollectionSummary
+import de.nextinternet.kitsch.domain.model.GamePageTheme
+import de.nextinternet.kitsch.domain.model.GameSummary
+import de.nextinternet.kitsch.domain.model.GameUpload
+import de.nextinternet.kitsch.domain.model.InstalledGameItem
+import de.nextinternet.kitsch.domain.model.OwnedGameItem
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class OwnedGamesSnapshot(
+    val gameIds: Set<Long> = emptySet(),
+    val normalizedUrls: Set<String> = emptySet()
+)
+
+data class AvailableGameUpdate(
+    val gameId: Long,
+    val upload: GameUpload?,
+    val downloadKeyId: Long?
+)
+
+private fun normalizeGameUrl(url: String): String =
+    url.trim().lowercase().trimEnd('/')
+
+data class CachedGameThemes(
+    val byGameId: Map<Long, GamePageTheme> = emptyMap(),
+    val byNormalizedUrl: Map<String, GamePageTheme> = emptyMap()
+) {
+    fun resolve(gameId: Long, gameUrl: String): GamePageTheme? {
+        if (gameId > 0L) {
+            byGameId[gameId]?.let { return it }
+        }
+        val normalized = normalizeGameUrl(gameUrl)
+        return if (normalized.isNotBlank()) byNormalizedUrl[normalized] else null
+    }
+}
+
+data class CachedGameTags(
+    val byGameId: Map<Long, List<String>> = emptyMap(),
+    val byNormalizedUrl: Map<String, List<String>> = emptyMap()
+) {
+    fun resolve(gameId: Long, gameUrl: String): List<String> {
+        if (gameId > 0L) {
+            byGameId[gameId]?.let { return it }
+        }
+        val normalized = normalizeGameUrl(gameUrl)
+        return if (normalized.isNotBlank()) byNormalizedUrl[normalized].orEmpty() else emptyList()
+    }
+}
+
+data class CachedGameMetadata(
+    val themes: CachedGameThemes = CachedGameThemes(),
+    val tags: CachedGameTags = CachedGameTags()
+)
+
+@Singleton
+class LibraryRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val apiService: ItchApiService,
+    private val installedGameDao: InstalledGameDao,
+    private val gameDetailDao: GameDetailDao,
+    private val gameDetailRepository: GameDetailRepository,
+    private val uploadResolver: UploadResolver,
+    private val rssCatalogParser: RssCatalogParser,
+    private val json: Json
+) {
+    private val ownedKeyByGameId = ConcurrentHashMap<Long, Long>()
+    private val _ownedGamesFlow = MutableStateFlow(OwnedGamesSnapshot())
+    val ownedGamesFlow: StateFlow<OwnedGamesSnapshot> = _ownedGamesFlow.asStateFlow()
+    @Volatile
+    private var ownedKeysLoaded: Boolean = false
+    private val isBackfillingThemes = AtomicBoolean(false)
+    private val stringListSerializer = ListSerializer(String.serializer())
+
+    fun observeCachedGameMetadata(): Flow<CachedGameMetadata> {
+        return gameDetailDao.observeCachedMetadata().map { rows ->
+            val themesById = HashMap<Long, GamePageTheme>(rows.size)
+            val themesByUrl = HashMap<String, GamePageTheme>(rows.size)
+            val tagsById = HashMap<Long, List<String>>(rows.size)
+            val tagsByUrl = HashMap<String, List<String>>(rows.size)
+            for (row in rows) {
+                val normalized = normalizeGameUrl(row.url)
+                val parsedTheme = decodePageTheme(row.pageThemeJson)
+                if (parsedTheme != null) {
+                    if (row.gameId > 0L) themesById[row.gameId] = parsedTheme
+                    if (normalized.isNotBlank()) themesByUrl[normalized] = parsedTheme
+                }
+                val parsedTags = decodeTagList(row.tagsJson)
+                if (parsedTags.isNotEmpty()) {
+                    if (row.gameId > 0L) tagsById[row.gameId] = parsedTags
+                    if (normalized.isNotBlank()) tagsByUrl[normalized] = parsedTags
+                }
+            }
+            CachedGameMetadata(
+                themes = CachedGameThemes(byGameId = themesById, byNormalizedUrl = themesByUrl),
+                tags = CachedGameTags(byGameId = tagsById, byNormalizedUrl = tagsByUrl)
+            )
+        }.flowOn(Dispatchers.IO)
+    }
+
+    private fun decodeTagList(raw: String): List<String> {
+        if (raw.isBlank() || raw == "[]") return emptyList()
+        return runCatching {
+            json.decodeFromString(stringListSerializer, raw)
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun backfillMissingInstalledThemes() = withContext(Dispatchers.IO) {
+        if (!isBackfillingThemes.compareAndSet(false, true)) return@withContext
+        try {
+            val missing = installedGameDao.getMissingThemes()
+            for (entity in missing) {
+                if (entity.gameUrl.isBlank()) {
+                    installedGameDao.updatePageTheme(entity.gameId, "")
+                    continue
+                }
+                val cached = gameDetailDao.getByUrl(entity.gameUrl)
+                if (cached != null) {
+                    installedGameDao.updatePageTheme(entity.gameId, cached.pageThemeJson ?: "")
+                    continue
+                }
+                val result = gameDetailRepository.getGameDetail(
+                    gameUrl = entity.gameUrl,
+                    fallbackGameId = entity.gameId,
+                    fallbackTitle = entity.title,
+                    fallbackCoverUrl = entity.coverUrl
+                )
+                result.onSuccess { detail ->
+                    val encoded = detail.pageTheme?.let {
+                        json.encodeToString(GamePageTheme.serializer(), it)
+                    } ?: ""
+                    installedGameDao.updatePageTheme(entity.gameId, encoded)
+                }
+                // On network failure, leave pageThemeJson null so it falls back to default theme
+                // and can retry on a future online session.
+            }
+        } finally {
+            isBackfillingThemes.set(false)
+        }
+    }
+
+    private fun decodePageTheme(raw: String?): GamePageTheme? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { json.decodeFromString(GamePageTheme.serializer(), raw) }.getOrNull()
+    }
+
+    fun observeInstalledGames(): Flow<List<InstalledGameItem>> {
+        return installedGameDao.observeAll().map { entities ->
+            entities.mapNotNull { entity ->
+                if (!isPackageInstalled(entity.packageName)) {
+                    null
+                } else {
+                    InstalledGameItem(
+                        gameId = entity.gameId,
+                        gameUrl = entity.gameUrl,
+                        title = entity.title,
+                        coverUrl = entity.coverUrl,
+                        packageName = entity.packageName,
+                        uploadId = entity.uploadId,
+                        buildId = entity.buildId,
+                        channelName = entity.channelName,
+                        installedVersion = entity.installedVersion,
+                        installedSizeBytes = getInstalledPackageSizeBytes(entity.packageName),
+                        pageTheme = decodePageTheme(entity.pageThemeJson)
+                    )
+                }
+            }
+        }.flowOn(Dispatchers.IO)
+    }
+
+    suspend fun syncInstalledGames() = withContext(Dispatchers.IO) {
+        val all = installedGameDao.getAll()
+        for (entity in all) {
+            if (!isPackageInstalled(entity.packageName)) {
+                installedGameDao.deleteByGameId(entity.gameId)
+            }
+        }
+    }
+
+    suspend fun getInstalledSnapshot(gameId: Long, gameUrl: String): InstalledSnapshot? = withContext(Dispatchers.IO) {
+        val entity = (if (gameId > 0L) installedGameDao.getByGameId(gameId) else null)
+            ?: installedGameDao.getByGameUrl(gameUrl)
+            ?: return@withContext null
+        val present = isPackageInstalled(entity.packageName)
+        if (!present) {
+            installedGameDao.deleteByGameId(entity.gameId)
+        }
+        InstalledSnapshot(
+            packageName = entity.packageName,
+            uploadId = entity.uploadId,
+            buildId = entity.buildId,
+            installedVersion = entity.installedVersion,
+            isPresentOnDevice = present
+        )
+    }
+
+    suspend fun fetchOwnedGames(page: Int = 1): Result<List<OwnedGameItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val response = apiService.getOwnedKeys(page = page)
+            if (!response.errors.isNullOrEmpty()) {
+                error(response.errors.joinToString(", "))
+            }
+            ownedKeysLoaded = true
+            val items = response.ownedKeys.mapNotNull { key ->
+                val gameDto = key.game ?: return@mapNotNull null
+                ownedKeyByGameId[gameDto.id] = key.id
+                OwnedGameItem(
+                    downloadKeyId = key.id,
+                    game = gameDto.toGameSummary()
+                )
+            }
+            val current = _ownedGamesFlow.value
+            val updatedIds = if (page == 1) {
+                items.map { it.game.id }.filter { it > 0L }.toSet()
+            } else {
+                current.gameIds + items.map { it.game.id }.filter { it > 0L }
+            }
+            val updatedUrls = if (page == 1) {
+                items.map { normalizeGameUrl(it.game.url) }.filter { it.isNotBlank() }.toSet()
+            } else {
+                current.normalizedUrls + items.map { normalizeGameUrl(it.game.url) }.filter { it.isNotBlank() }
+            }
+            _ownedGamesFlow.value = OwnedGamesSnapshot(
+                gameIds = updatedIds,
+                normalizedUrls = updatedUrls
+            )
+            items
+        }
+    }
+
+    suspend fun ensureOwnedKeysLoaded() {
+        if (!ownedKeysLoaded) {
+            fetchOwnedGames()
+        }
+    }
+
+    fun clearOwnedKeysCache() {
+        ownedKeysLoaded = false
+        ownedKeyByGameId.clear()
+        _ownedGamesFlow.value = OwnedGamesSnapshot()
+    }
+
+    fun getCachedDownloadKeyId(gameId: Long): Long? = ownedKeyByGameId[gameId]
+
+    suspend fun fetchCollections(): Result<List<CollectionSummary>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val response = apiService.getCollections()
+            if (!response.errors.isNullOrEmpty()) {
+                error(response.errors.joinToString(", "))
+            }
+            response.collections.map {
+                CollectionSummary(
+                    id = it.id,
+                    title = it.title,
+                    gamesCount = it.gamesCount
+                )
+            }
+        }
+    }
+
+    suspend fun fetchCollectionGames(collectionId: Long, page: Int = 1): Result<List<GameSummary>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val response = apiService.getCollectionGames(collectionId = collectionId, page = page)
+                if (!response.errors.isNullOrEmpty()) {
+                    error(response.errors.joinToString(", "))
+                }
+                response.collectionGames.mapNotNull { it.game?.toGameSummary() }
+            }
+        }
+
+    suspend fun addGameToCollection(collectionId: Long, gameId: Long): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val response = apiService.addGameToCollection(collectionId = collectionId, gameId = gameId)
+                if (!response.errors.isNullOrEmpty()) {
+                    error(response.errors.joinToString(", "))
+                }
+                Unit
+            }
+        }
+
+    suspend fun fetchAndroidUploads(gameId: Long, downloadKeyId: Long? = null): Result<List<GameUpload>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val response = apiService.getGameUploads(gameId = gameId, downloadKeyId = downloadKeyId)
+                if (!response.errors.isNullOrEmpty()) {
+                    error(response.errors.joinToString(", "))
+                }
+                uploadResolver.filterAndroidApkUploads(response.uploads)
+            }
+        }
+
+    suspend fun checkForGameUpdate(
+        installed: InstalledGameItem,
+        isAuthenticated: Boolean
+    ): AvailableGameUpdate? = withContext(Dispatchers.IO) {
+        if (isAuthenticated && installed.gameId > 0L) {
+            val downloadKeyId = getCachedDownloadKeyId(installed.gameId)
+            val uploads = fetchAndroidUploads(
+                gameId = installed.gameId,
+                downloadKeyId = downloadKeyId
+            ).getOrNull()
+            if (uploads != null) {
+                val updateUpload = uploadResolver.findUpdateUpload(
+                    androidUploads = uploads,
+                    installedUploadId = installed.uploadId,
+                    installedBuildId = installed.buildId
+                )
+                return@withContext if (updateUpload != null) {
+                    AvailableGameUpdate(
+                        gameId = installed.gameId,
+                        upload = updateUpload,
+                        downloadKeyId = downloadKeyId
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+
+        val wharfHasUpdate = checkWharfUpdate(installed)
+        if (wharfHasUpdate) {
+            AvailableGameUpdate(
+                gameId = installed.gameId,
+                upload = null,
+                downloadKeyId = null
+            )
+        } else {
+            null
+        }
+    }
+
+    suspend fun checkWharfUpdate(installed: InstalledGameItem): Boolean = withContext(Dispatchers.IO) {
+        val channel = installed.channelName ?: return@withContext false
+        val target = extractWharfTarget(installed.gameUrl) ?: return@withContext false
+        val installedBuildId = installed.buildId ?: return@withContext false
+        runCatching {
+            val response = apiService.getWharfLatest(target = target, channelName = channel)
+            val latestLong = response.latest?.trim()?.toLongOrNull() ?: return@runCatching false
+            latestLong > installedBuildId
+        }.getOrDefault(false)
+    }
+
+    fun isPackageInstalled(packageName: String): Boolean {
+        return try {
+            context.packageManager.getPackageInfo(packageName, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+
+    fun getInstalledPackageSizeBytes(packageName: String): Long {
+        return runCatching {
+            val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
+            val countedPaths = LinkedHashSet<String>()
+            var totalBytes = 0L
+
+            fun addFile(file: File) {
+                if (!file.exists() || !file.isFile) return
+                val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+                if (countedPaths.add(key)) {
+                    totalBytes += file.length()
+                }
+            }
+
+            fun addDirectoryRecursive(dir: File?) {
+                if (dir == null || !dir.exists() || !dir.isDirectory) return
+                dir.listFiles()?.forEach { child ->
+                    if (child.isDirectory) {
+                        addDirectoryRecursive(child)
+                    } else {
+                        addFile(child)
+                    }
+                }
+            }
+
+            appInfo.publicSourceDir?.takeIf { it.isNotBlank() }?.let { addFile(File(it)) }
+            appInfo.sourceDir?.takeIf { it.isNotBlank() }?.let { addFile(File(it)) }
+            appInfo.splitPublicSourceDirs?.forEach { if (it.isNotBlank()) addFile(File(it)) }
+            appInfo.splitSourceDirs?.forEach { if (it.isNotBlank()) addFile(File(it)) }
+            appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() }?.let { addDirectoryRecursive(File(it)) }
+            appInfo.sourceDir?.takeIf { it.isNotBlank() }?.let { src ->
+                addDirectoryRecursive(File(File(src).parentFile, "oat"))
+            }
+            totalBytes
+        }.getOrDefault(0L)
+    }
+
+    private fun extractWharfTarget(gameUrl: String): String? {
+        val withoutScheme = gameUrl.substringAfter("://", "")
+        val host = withoutScheme.substringBefore("/")
+        val slug = withoutScheme.substringAfter("/", "").substringBefore("/").substringBefore("?")
+        if (!host.endsWith(".itch.io") || slug.isBlank()) return null
+        val author = host.removeSuffix(".itch.io")
+        return "$author/$slug"
+    }
+
+    private fun ItchGameDto.toGameSummary(): GameSummary {
+        val isFree = minPrice <= 0
+        val priceLabel = if (isFree) "Free" else "$${"%.2f".format(minPrice / 100.0)}"
+        return GameSummary(
+            id = id,
+            title = rssCatalogParser.sanitizeTitle(title),
+            author = user?.displayName?.takeIf { it.isNotBlank() } ?: user?.username.orEmpty(),
+            url = url,
+            coverUrl = coverUrl,
+            shortText = shortText,
+            priceLabel = priceLabel,
+            isFree = isFree,
+            isAndroid = pAndroid
+        )
+    }
+}
