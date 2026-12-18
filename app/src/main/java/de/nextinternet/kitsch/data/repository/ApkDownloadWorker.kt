@@ -42,6 +42,7 @@ class ApkDownloadWorker @AssistedInject constructor(
     private val apkArchiveExtractor: ApkArchiveExtractor,
     private val appForegroundTracker: AppForegroundTracker,
     private val downloadNotificationManager: DownloadNotificationManager,
+    private val activeDownloadRegistry: ActiveDownloadRegistry,
     private val json: Json
 ) : CoroutineWorker(appContext, params) {
 
@@ -67,7 +68,8 @@ class ApkDownloadWorker @AssistedInject constructor(
         val directUserAgent = inputData.getString(KEY_DIRECT_USER_AGENT)?.takeIf { it.isNotBlank() }
 
         if (gameId <= 0L || (uploadId <= 0L && directUrl == null)) {
-            return@withContext Result.failure()
+            activeDownloadRegistry.unregister(workId)
+            return@withContext Result.success()
         }
 
         // 1. Prepare internal storage directory: context.filesDir/apks/
@@ -77,14 +79,15 @@ class ApkDownloadWorker @AssistedInject constructor(
         val targetFile = File(apksDir, safeName)
 
         val existingTask = downloadTaskDao.getByWorkId(workId)
-        if (existingTask?.status == "CANCELLED") {
+        if (existingTask == null || existingTask.status == "CANCELLED" || activeDownloadRegistry.isCancelled(workId)) {
             tempDownloadFile.delete()
             downloadNotificationManager.cancelProgress(workId)
-            return@withContext Result.failure()
+            activeDownloadRegistry.unregister(workId)
+            return@withContext Result.success()
         }
 
         val existingBytes = if (tempDownloadFile.exists()) tempDownloadFile.length().coerceAtLeast(0L) else 0L
-        var knownTotalBytes = existingTask?.totalBytes?.coerceAtLeast(0L) ?: 0L
+        var knownTotalBytes = existingTask.totalBytes.coerceAtLeast(0L)
 
         downloadNotificationManager.ensureChannels()
         // Promote to foreground once at start with a valid monochrome status-bar icon.
@@ -152,7 +155,9 @@ class ApkDownloadWorker @AssistedInject constructor(
                     .build()
 
                 val initialRequest = Request.Builder().url(uploadUrl).build()
-                downloadClient.newCall(initialRequest).execute().use { initialResponse ->
+                val initialCall = downloadClient.newCall(initialRequest)
+                activeDownloadRegistry.register(workId) { initialCall.cancel() }
+                initialCall.execute().use { initialResponse ->
                     handleDownloadResponse(
                         response = initialResponse,
                         downloadClient = downloadClient,
@@ -169,7 +174,7 @@ class ApkDownloadWorker @AssistedInject constructor(
                 is DownloadOutcome.Cancelled -> {
                     tempDownloadFile.delete()
                     downloadNotificationManager.cancelProgress(workId)
-                    return@withContext Result.failure()
+                    return@withContext Result.success()
                 }
                 is DownloadOutcome.Paused -> {
                     downloadNotificationManager.cancelProgress(workId)
@@ -300,13 +305,13 @@ class ApkDownloadWorker @AssistedInject constructor(
             }
             throw e
         } catch (_: IOException) {
-            // Transient connectivity loss (Wi-Fi dropped, socket reset, DNS/timeout).
-            // Preserve partial file and let WorkManager resume automatically when back online.
+            // Transient connectivity loss (Wi-Fi dropped, socket reset, DNS/timeout),
+            // or user-initiated cancellation aborting the active OkHttp Call.
             downloadNotificationManager.cancelProgress(workId)
             val currentStatus = runCatching { downloadTaskDao.getByWorkId(workId)?.status }.getOrNull()
-            if (currentStatus == null || currentStatus == "CANCELLED") {
+            if (currentStatus == null || currentStatus == "CANCELLED" || activeDownloadRegistry.isCancelled(workId)) {
                 runCatching { tempDownloadFile.delete() }
-                return@withContext Result.failure()
+                return@withContext Result.success()
             }
             val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
             downloadTaskDao.updatePaused(
@@ -326,7 +331,10 @@ class ApkDownloadWorker @AssistedInject constructor(
                 errorMessage = e.message ?: "Download failed",
                 updatedAtMillis = System.currentTimeMillis()
             )
-            Result.failure()
+            // Return success so WorkManager's sequential queue continues to downstream downloads.
+            Result.success()
+        } finally {
+            activeDownloadRegistry.unregister(workId)
         }
     }
 
@@ -361,7 +369,12 @@ class ApkDownloadWorker @AssistedInject constructor(
             requestBuilder.header("User-Agent", userAgent)
         }
 
-        return downloadClient.newCall(requestBuilder.build()).execute().use { response ->
+        if (activeDownloadRegistry.isCancelled(workId)) {
+            return DownloadOutcome.Cancelled
+        }
+        val call = downloadClient.newCall(requestBuilder.build())
+        activeDownloadRegistry.register(workId) { call.cancel() }
+        return call.execute().use { response ->
             if (response.code == 416 && existingBytes > 0L) {
                 val remoteTotal = parseTotalBytesFromContentRange(response.header("Content-Range"))
                 if (remoteTotal != null && existingBytes == remoteTotal) {
@@ -488,6 +501,10 @@ class ApkDownloadWorker @AssistedInject constructor(
             FileOutputStream(targetFile, append).use { output ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
+                    if (activeDownloadRegistry.isCancelled(workId)) {
+                        output.flush()
+                        return DownloadOutcome.Cancelled
+                    }
                     if (isStopped) {
                         output.flush()
                         val dbStatus = downloadTaskDao.getByWorkId(workId)?.status

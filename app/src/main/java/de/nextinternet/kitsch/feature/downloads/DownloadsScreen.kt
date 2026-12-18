@@ -337,10 +337,20 @@ private fun DownloadTaskCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                } else if (task.status == "QUEUED") {
+                    LinearProgressIndicator(
+                        progress = { 0f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Queued",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 } else {
                     LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(
-                        text = if (task.status == "RESOLVING") "Starting download..." else "Queued...",
+                        text = "Starting download...",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

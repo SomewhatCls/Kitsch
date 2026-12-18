@@ -20,15 +20,54 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Coordinates immediate in-process cancellation of the currently running download
+ * without cancelling WorkManager's sequential unique work chain (which would
+ * otherwise cascade-cancel downstream queued downloads).
+ */
+@Singleton
+class ActiveDownloadRegistry @Inject constructor() {
+    private val activeCancels = ConcurrentHashMap<String, () -> Unit>()
+    private val cancelledWorkIds = ConcurrentHashMap.newKeySet<String>()
+
+    fun register(workId: String, onCancel: () -> Unit) {
+        activeCancels[workId] = onCancel
+        if (workId in cancelledWorkIds) {
+            activeCancels.remove(workId)?.invoke()
+        }
+    }
+
+    fun unregister(workId: String) {
+        activeCancels.remove(workId)
+        cancelledWorkIds.remove(workId)
+    }
+
+    fun cancel(workId: String) {
+        cancelledWorkIds.add(workId)
+        activeCancels.remove(workId)?.invoke()
+    }
+
+    fun isCancelled(workId: String): Boolean = workId in cancelledWorkIds
+
+    fun cancelAll() {
+        val callbacks = activeCancels.values.toList()
+        activeCancels.clear()
+        cancelledWorkIds.clear()
+        callbacks.forEach { runCatching { it() } }
+    }
+}
 
 @Singleton
 class DownloadRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloadTaskDao: DownloadTaskDao,
     private val userPreferencesStore: UserPreferencesStore,
-    private val downloadNotificationManager: DownloadNotificationManager
+    private val downloadNotificationManager: DownloadNotificationManager,
+    private val activeDownloadRegistry: ActiveDownloadRegistry
 ) {
     private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
 
@@ -69,6 +108,12 @@ class DownloadRepository @Inject constructor(
             )
             .build()
 
+        val existingActiveTasks = downloadTaskDao.getAll().filter { it.status in ACTIVE_STATUSES }
+        existingActiveTasks
+            .filter { it.gameId == gameId }
+            .forEach { previous -> cancelTaskForReplacement(previous) }
+        val hasOtherActive = existingActiveTasks.any { it.gameId != gameId }
+
         val workId = request.id.toString()
         downloadTaskDao.upsert(
             DownloadTaskEntity(
@@ -90,17 +135,19 @@ class DownloadRepository @Inject constructor(
             )
         )
 
-        downloadNotificationManager.notifyProgress(
-            workId = workId,
-            title = title,
-            progress = -1,
-            downloadedBytes = 0L,
-            totalBytes = upload.sizeBytes
-        )
+        if (!hasOtherActive) {
+            downloadNotificationManager.notifyProgress(
+                workId = workId,
+                title = title,
+                progress = -1,
+                downloadedBytes = 0L,
+                totalBytes = upload.sizeBytes
+            )
+        }
 
         workManager.enqueueUniqueWork(
-            "download_game_$gameId",
-            ExistingWorkPolicy.REPLACE,
+            DOWNLOAD_QUEUE_WORK_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         )
         workId
@@ -146,6 +193,12 @@ class DownloadRepository @Inject constructor(
             )
             .build()
 
+        val existingActiveTasks = downloadTaskDao.getAll().filter { it.status in ACTIVE_STATUSES }
+        existingActiveTasks
+            .filter { it.gameId == gameId }
+            .forEach { previous -> cancelTaskForReplacement(previous) }
+        val hasOtherActive = existingActiveTasks.any { it.gameId != gameId }
+
         val workId = request.id.toString()
         downloadTaskDao.upsert(
             DownloadTaskEntity(
@@ -167,17 +220,19 @@ class DownloadRepository @Inject constructor(
             )
         )
 
-        downloadNotificationManager.notifyProgress(
-            workId = workId,
-            title = title,
-            progress = -1,
-            downloadedBytes = 0L,
-            totalBytes = expectedBytes.coerceAtLeast(0L)
-        )
+        if (!hasOtherActive) {
+            downloadNotificationManager.notifyProgress(
+                workId = workId,
+                title = title,
+                progress = -1,
+                downloadedBytes = 0L,
+                totalBytes = expectedBytes.coerceAtLeast(0L)
+            )
+        }
 
         workManager.enqueueUniqueWork(
-            "download_game_$gameId",
-            ExistingWorkPolicy.REPLACE,
+            DOWNLOAD_QUEUE_WORK_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         )
         workId
@@ -192,10 +247,19 @@ class DownloadRepository @Inject constructor(
             errorMessage = "Cancelled by user",
             updatedAtMillis = System.currentTimeMillis()
         )
-        runCatching { workManager.cancelWorkById(UUID.fromString(workId)) }
+        activeDownloadRegistry.cancel(workId)
         downloadNotificationManager.cancelProgress(workId)
         downloadNotificationManager.cancelReadyToInstall(workId)
         task?.let { deletePartialFile(it) }
+
+        // Only cancel the WorkManager unique chain when no other active/queued tasks remain;
+        // otherwise let the cancelled worker exit with Result.success() so downstream items run.
+        val hasRemainingActive = downloadTaskDao.getAll().any {
+            it.workId != workId && it.status in ACTIVE_STATUSES
+        }
+        if (!hasRemainingActive) {
+            runCatching { workManager.cancelUniqueWork(DOWNLOAD_QUEUE_WORK_NAME) }
+        }
     }
 
     suspend fun removeTask(workId: String) = withContext(Dispatchers.IO) {
@@ -210,6 +274,8 @@ class DownloadRepository @Inject constructor(
     }
 
     suspend fun clearAllTasks() = withContext(Dispatchers.IO) {
+        activeDownloadRegistry.cancelAll()
+        runCatching { workManager.cancelUniqueWork(DOWNLOAD_QUEUE_WORK_NAME) }
         val tasks = downloadTaskDao.getAll()
         for (task in tasks) {
             if (task.status in ACTIVE_STATUSES) {
@@ -258,6 +324,20 @@ class DownloadRepository @Inject constructor(
         }
     }
 
+    private suspend fun cancelTaskForReplacement(task: DownloadTaskEntity) {
+        downloadTaskDao.updateResult(
+            workId = task.workId,
+            status = "CANCELLED",
+            apkFilePath = null,
+            errorMessage = "Replaced by new download",
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        activeDownloadRegistry.cancel(task.workId)
+        downloadNotificationManager.cancelProgress(task.workId)
+        downloadNotificationManager.cancelReadyToInstall(task.workId)
+        deletePartialFile(task)
+    }
+
     private fun partialFileFor(task: DownloadTaskEntity): File {
         val apksDir = File(context.filesDir, "apks")
         val safeName = ApkDownloadWorker.buildSafeApkFilename(task.filename, task.gameId, task.uploadId)
@@ -269,6 +349,7 @@ class DownloadRepository @Inject constructor(
     }
 
     private companion object {
+        const val DOWNLOAD_QUEUE_WORK_NAME = "apk_download_queue"
         val ACTIVE_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING", "PAUSED", "UNPACKING", "INSTALLING")
         val INTERRUPTIBLE_STATUSES = setOf("RESOLVING", "DOWNLOADING")
     }

@@ -65,8 +65,11 @@ interface InstalledGameDao {
 interface DownloadTaskDao {
     @Query(
         "SELECT * FROM download_tasks " +
-            "ORDER BY CASE WHEN status IN ('QUEUED', 'RESOLVING', 'DOWNLOADING', 'PAUSED', 'UNPACKING', 'INSTALLING') THEN 0 ELSE 1 END ASC, " +
-            "rowid DESC"
+            "ORDER BY CASE " +
+            "WHEN status IN ('RESOLVING', 'DOWNLOADING', 'PAUSED', 'UNPACKING', 'INSTALLING') THEN 0 " +
+            "WHEN status = 'QUEUED' THEN 1 " +
+            "ELSE 2 END ASC, " +
+            "CASE WHEN status = 'QUEUED' THEN rowid ELSE -rowid END ASC"
     )
     fun observeAll(): Flow<List<DownloadTaskEntity>>
 
