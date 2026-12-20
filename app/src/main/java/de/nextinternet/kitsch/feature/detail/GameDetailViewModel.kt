@@ -154,6 +154,7 @@ class GameDetailViewModel @Inject constructor(
     val effects: SharedFlow<GameDetailEffect> = _effects.asSharedFlow()
 
     private var lastLoadedGameId: Long = 0L
+    private var uploadsResolvedForGameId: Long = -1L
     private var cachedUploads: List<GameUpload> = emptyList()
     private var latestDownloadTask: DownloadTaskEntity? = null
     private var downloadObserveJob: Job? = null
@@ -258,6 +259,8 @@ class GameDetailViewModel @Inject constructor(
             return
         }
         lastLoadedGameId = gameId
+        uploadsResolvedForGameId = -1L
+        cachedUploads = emptyList()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -334,6 +337,7 @@ class GameDetailViewModel @Inject constructor(
             } else {
                 cachedUploads = emptyList()
             }
+            uploadsResolvedForGameId = detail.gameId
             recomputeInstallState()
         }
     }
@@ -366,7 +370,7 @@ class GameDetailViewModel @Inject constructor(
             "${detail.priceCurrency ?: "USD"} ${"%.2f".format(detail.priceAmount ?: 0.0)}"
         }
 
-        val resolved = uploadResolver.resolveInstallState(
+        val rawResolved = uploadResolver.resolveInstallState(
             isAuthenticated = isAuthed,
             isFree = detail.isFree,
             priceLabel = priceLabel,
@@ -376,6 +380,16 @@ class GameDetailViewModel @Inject constructor(
             activeDownload = downloadSnapshot,
             installed = installed
         )
+        // Avoid flashing "Open on itch.io" or "Buy" before the initial uploads/ownership
+        // fetch has completed for this game.
+        val resolved = if (
+            uploadsResolvedForGameId != detail.gameId &&
+            (rawResolved is InstallState.NoAndroidApk || rawResolved is InstallState.NotOwned)
+        ) {
+            InstallState.Checking
+        } else {
+            rawResolved
+        }
         val sizeBytes = cachedUploads.firstOrNull()?.sizeBytes?.takeIf { it > 0L }
             ?: task?.totalBytes?.takeIf { it > 0L }
         val installedBytes = installed?.let {
@@ -463,8 +477,9 @@ class GameDetailViewModel @Inject constructor(
                 _effects.tryEmit(GameDetailEffect.LaunchPackage(state.packageName))
             }
             is InstallState.Downloading -> {
-                if (state.status == "PAUSED") {
-                    handleResumeDownload()
+                when (state.status) {
+                    "PAUSED" -> handleResumeDownload()
+                    "DOWNLOADING", "QUEUED", "RESOLVING" -> handlePauseDownload()
                 }
             }
             InstallState.Checking, InstallState.Installing -> Unit

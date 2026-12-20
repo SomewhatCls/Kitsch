@@ -14,12 +14,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -359,6 +367,7 @@ fun GameDetailScreen(
                                         verticalArrangement = Arrangement.spacedBy(18.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
                                 // Metadata row (Price, Rating, Genre, Status) with uniform 32.dp pill alignment
                                 FlowRow(
                                     modifier = Modifier
@@ -485,46 +494,66 @@ fun GameDetailScreen(
                                     }
                                 }
 
-                                when (val currentInstall = uiState.installState) {
-                                    is InstallState.Downloading -> {
+                                val activeProgressInstall = when (val s = uiState.installState) {
+                                    is InstallState.Downloading -> s
+                                    InstallState.Installing -> InstallState.Downloading(
+                                        status = "INSTALLING",
+                                        progress = null,
+                                        bytesDownloaded = 0L,
+                                        totalBytes = 0L
+                                    )
+                                    else -> null
+                                }
+                                var lastProgressInstall by remember {
+                                    mutableStateOf<InstallState.Downloading?>(null)
+                                }
+                                if (activeProgressInstall != null) {
+                                    lastProgressInstall = activeProgressInstall
+                                }
+                                AnimatedVisibility(
+                                    visible = activeProgressInstall != null,
+                                    enter = fadeIn(tween(220)) +
+                                        expandVertically(
+                                            tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                        ),
+                                    exit = fadeOut(tween(180)) +
+                                        shrinkVertically(
+                                            tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                                        )
+                                ) {
+                                    lastProgressInstall?.let { progressState ->
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                             shape = RoundedCornerShape(20.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 16.dp)
+                                                .padding(start = 16.dp, end = 16.dp, top = 18.dp)
                                         ) {
                                             DownloadProgressSection(
-                                                status = currentInstall.status,
-                                                bytesDownloaded = currentInstall.bytesDownloaded,
-                                                totalBytes = currentInstall.totalBytes,
-                                                statusMessage = currentInstall.statusMessage,
-                                                onPause = { viewModel.onEvent(GameDetailUiEvent.PauseDownload) },
-                                                onResume = { viewModel.onEvent(GameDetailUiEvent.ResumeDownload) },
-                                                onCancel = { viewModel.onEvent(GameDetailUiEvent.CancelDownload) },
+                                                status = progressState.status,
+                                                bytesDownloaded = progressState.bytesDownloaded,
+                                                totalBytes = progressState.totalBytes,
+                                                statusMessage = progressState.statusMessage,
+                                                onPause = if (progressState.status != "INSTALLING") {
+                                                    { viewModel.onEvent(GameDetailUiEvent.PauseDownload) }
+                                                } else {
+                                                    null
+                                                },
+                                                onResume = if (progressState.status != "INSTALLING") {
+                                                    { viewModel.onEvent(GameDetailUiEvent.ResumeDownload) }
+                                                } else {
+                                                    null
+                                                },
+                                                onCancel = if (progressState.status != "INSTALLING") {
+                                                    { viewModel.onEvent(GameDetailUiEvent.CancelDownload) }
+                                                } else {
+                                                    null
+                                                },
                                                 modifier = Modifier.padding(16.dp)
                                             )
                                         }
                                     }
-
-                                    InstallState.Installing -> {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            shape = RoundedCornerShape(20.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp)
-                                        ) {
-                                            DownloadProgressSection(
-                                                status = "INSTALLING",
-                                                bytesDownloaded = 0L,
-                                                totalBytes = 0L,
-                                                modifier = Modifier.padding(16.dp)
-                                            )
-                                        }
-                                    }
-
-                                    else -> Unit
+                                }
                                 }
 
                                 if (detail.screenshots.isNotEmpty()) {
@@ -623,7 +652,9 @@ fun GameDetailScreen(
                             }
                         }
 
-                        // FloatingToolbar positioned cleanly above NavigationSuiteScaffold bottom bar
+                        // FloatingToolbar positioned cleanly above NavigationSuiteScaffold bottom bar.
+                        // Inner Button (animateContentSize) and conditional IconButtons (AnimatedVisibility)
+                        // drive smooth width changes directly without nested-spring clipping.
                         HorizontalFloatingToolbar(
                             expanded = true,
                             colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
@@ -642,9 +673,8 @@ fun GameDetailScreen(
                                 is InstallState.DownloadAvailable -> Triple("Download", Icons.Default.Download, true)
                                 is InstallState.Downloading -> when (s.status) {
                                     "PAUSED" -> Triple("Resume", Icons.Default.PlayArrow, true)
-                                    "QUEUED" -> Triple("Queued", Icons.Default.Download, false)
                                     "UNPACKING" -> Triple("Unpacking...", Icons.Default.Download, false)
-                                    else -> Triple("Downloading...", Icons.Default.Download, false)
+                                    else -> Triple("Pause", Icons.Default.Pause, true)
                                 }
                                 InstallState.Installing -> Triple("Installing...", Icons.Default.InstallMobile, false)
                                 is InstallState.ReadyToInstall -> Triple("Install", Icons.Default.InstallMobile, true)
@@ -656,21 +686,38 @@ fun GameDetailScreen(
                                 onClick = { viewModel.onEvent(GameDetailUiEvent.PrimaryAction) },
                                 enabled = ctaEnabled
                             ) {
-                                Icon(ctaIcon, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(ctaLabel)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.animateContentSize(
+                                        animationSpec = tween(
+                                            durationMillis = 280,
+                                            easing = FastOutSlowInEasing
+                                        )
+                                    )
+                                ) {
+                                    Icon(ctaIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(ctaLabel, maxLines = 1, softWrap = false)
+                                }
                             }
 
                             val activeDownloadState = uiState.installState as? InstallState.Downloading
-                            if (activeDownloadState != null && activeDownloadState.status != "UNPACKING") {
-                                if (activeDownloadState.status != "PAUSED") {
-                                    IconButton(onClick = { viewModel.onEvent(GameDetailUiEvent.PauseDownload) }) {
-                                        Icon(
-                                            Icons.Default.Pause,
-                                            contentDescription = "Pause download"
-                                        )
-                                    }
-                                }
+                            val showCancelButton = activeDownloadState != null &&
+                                activeDownloadState.status != "UNPACKING"
+                            val showUninstallButton = uiState.installState is InstallState.Installed ||
+                                uiState.installState is InstallState.UpdateAvailable
+
+                            AnimatedVisibility(
+                                visible = showCancelButton,
+                                enter = fadeIn(tween(220)) +
+                                    expandHorizontally(
+                                        tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                    ),
+                                exit = fadeOut(tween(180)) +
+                                    shrinkHorizontally(
+                                        tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                    )
+                            ) {
                                 IconButton(onClick = { viewModel.onEvent(GameDetailUiEvent.CancelDownload) }) {
                                     Icon(
                                         Icons.Default.Close,
@@ -679,8 +726,16 @@ fun GameDetailScreen(
                                 }
                             }
 
-                            if (uiState.installState is InstallState.Installed ||
-                                uiState.installState is InstallState.UpdateAvailable
+                            AnimatedVisibility(
+                                visible = showUninstallButton,
+                                enter = fadeIn(tween(220)) +
+                                    expandHorizontally(
+                                        tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                    ),
+                                exit = fadeOut(tween(180)) +
+                                    shrinkHorizontally(
+                                        tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                    )
                             ) {
                                 IconButton(onClick = { viewModel.onEvent(GameDetailUiEvent.Uninstall) }) {
                                     Icon(
@@ -700,11 +755,20 @@ fun GameDetailScreen(
                         }
                     }
                 }
-                if (uiState.isResolvingLink) {
+                AnimatedVisibility(
+                    visible = uiState.isResolvingLink,
+                    enter = fadeIn(tween(200)) +
+                        expandVertically(
+                            tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                        ),
+                    exit = fadeOut(tween(160)) +
+                        shrinkVertically(
+                            tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                        ),
+                    modifier = Modifier.align(Alignment.TopCenter)
+                ) {
                     LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }

@@ -1,6 +1,9 @@
 package de.nextinternet.kitsch.feature.downloads
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -217,7 +220,8 @@ fun DownloadsScreen(
                         onPause = { viewModel.onEvent(DownloadsUiEvent.PauseTask(task.workId)) },
                         onResume = { viewModel.onEvent(DownloadsUiEvent.ResumeTask(task)) },
                         onCancel = { viewModel.onEvent(DownloadsUiEvent.CancelTask(task.workId)) },
-                        onRemove = { viewModel.onEvent(DownloadsUiEvent.RemoveTask(task.workId)) }
+                        onRemove = { viewModel.onEvent(DownloadsUiEvent.RemoveTask(task.workId)) },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
@@ -234,7 +238,8 @@ private fun DownloadTaskCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isInProgress = task.status == "QUEUED" ||
         task.status == "RESOLVING" ||
@@ -261,10 +266,17 @@ private fun DownloadTaskCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .padding(16.dp)
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
