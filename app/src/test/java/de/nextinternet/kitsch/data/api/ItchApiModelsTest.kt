@@ -49,4 +49,21 @@ class ItchApiModelsTest {
         assertEquals(1, collections.collections.size)
         assertEquals("Favorites", collections.collections[0].title)
     }
+
+    @Test
+    fun `create collection response deserializes collection and error payloads`() {
+        val created = json.decodeFromString(
+            CreateCollectionResponse.serializer(),
+            """{"collection": {"id": 42, "title": "Cozy RPGs", "games_count": 1}}"""
+        )
+        assertEquals(42L, created.collection?.id)
+        assertEquals("Cozy RPGs", created.collection?.title)
+        assertEquals(1, created.collection?.gamesCount)
+
+        val failed = json.decodeFromString(
+            CreateCollectionResponse.serializer(),
+            """{"errors": ["invalid title"]}"""
+        )
+        assertEquals(listOf("invalid title"), failed.errors)
+    }
 }

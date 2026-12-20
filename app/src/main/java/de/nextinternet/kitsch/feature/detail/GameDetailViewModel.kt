@@ -72,6 +72,9 @@ data class GameDetailUiState(
     val isLoadingCollections: Boolean = false,
     val collectionsError: String? = null,
     val showCollectionSheet: Boolean = false,
+    val showCreateCollectionDialog: Boolean = false,
+    val isCreatingCollection: Boolean = false,
+    val createCollectionError: String? = null,
     val uploadPicker: UploadPickerState? = null,
     val pendingExternalDownload: PendingExternalDownload? = null,
     val isResolvingLink: Boolean = false,
@@ -92,6 +95,9 @@ sealed interface GameDetailUiEvent {
     data object OpenCollectionSheet : GameDetailUiEvent
     data object DismissCollectionSheet : GameDetailUiEvent
     data class AddToCollection(val collectionId: Long) : GameDetailUiEvent
+    data object OpenCreateCollectionDialog : GameDetailUiEvent
+    data object DismissCreateCollectionDialog : GameDetailUiEvent
+    data class CreateCollectionAndAdd(val title: String, val isPrivate: Boolean) : GameDetailUiEvent
     data object PrimaryAction : GameDetailUiEvent
     data class SelectUpload(val upload: GameUpload) : GameDetailUiEvent
     data object DismissUploadPicker : GameDetailUiEvent
@@ -229,6 +235,26 @@ class GameDetailViewModel @Inject constructor(
                 _uiState.update { it.copy(showCollectionSheet = false) }
             }
             is GameDetailUiEvent.AddToCollection -> addGameToCollection(event.collectionId)
+            GameDetailUiEvent.OpenCreateCollectionDialog -> {
+                _uiState.update {
+                    it.copy(
+                        showCreateCollectionDialog = true,
+                        createCollectionError = null
+                    )
+                }
+            }
+            GameDetailUiEvent.DismissCreateCollectionDialog -> {
+                _uiState.update {
+                    it.copy(
+                        showCreateCollectionDialog = false,
+                        isCreatingCollection = false,
+                        createCollectionError = null
+                    )
+                }
+            }
+            is GameDetailUiEvent.CreateCollectionAndAdd -> {
+                createCollectionAndAdd(event.title, event.isPrivate)
+            }
             GameDetailUiEvent.PrimaryAction -> handlePrimaryAction()
             is GameDetailUiEvent.SelectUpload -> handleSelectUpload(event.upload)
             GameDetailUiEvent.DismissUploadPicker -> {
@@ -709,6 +735,44 @@ class GameDetailViewModel @Inject constructor(
                 .onFailure { err ->
                     _uiState.update { it.copy(snackbarMessage = err.message ?: "Could not add to collection") }
                 }
+        }
+    }
+
+    private fun createCollectionAndAdd(title: String, isPrivate: Boolean) {
+        if (_uiState.value.isCreatingCollection) return
+        val gameId = _uiState.value.detail?.gameId?.takeIf { it > 0L }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCreatingCollection = true, createCollectionError = null) }
+            libraryRepository.createCollection(
+                title = title,
+                isPrivate = isPrivate,
+                gameId = gameId
+            ).onSuccess { created ->
+                _uiState.update { state ->
+                    val updatedCollections = listOf(created) +
+                        state.collections.filterNot { it.id == created.id }
+                    val msg = if (gameId != null) {
+                        "Created \"${created.title}\" and added game"
+                    } else {
+                        "Created \"${created.title}\""
+                    }
+                    state.copy(
+                        collections = updatedCollections,
+                        isCreatingCollection = false,
+                        showCreateCollectionDialog = false,
+                        showCollectionSheet = false,
+                        createCollectionError = null,
+                        snackbarMessage = msg
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isCreatingCollection = false,
+                        createCollectionError = err.message ?: "Could not create collection"
+                    )
+                }
+            }
         }
     }
 

@@ -65,6 +65,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
@@ -492,12 +493,31 @@ fun LibraryScreen(
                                     )
                                 }
                             }
-                            LibrarySortFloatingPill(
-                                selectedSort = uiState.selectedSort,
-                                sortAscending = uiState.sortAscending,
-                                onSelectSort = { viewModel.onEvent(LibraryUiEvent.SelectSort(it)) },
-                                onToggleDirection = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) }
-                            )
+                            val isCollectionsRoot = uiState.selectedTab == LibraryTab.COLLECTIONS &&
+                                uiState.selectedCollection == null
+                            if (isCollectionsRoot) {
+                                if (uiState.isAuthenticated) {
+                                    ExtendedFloatingActionButton(
+                                        onClick = {
+                                            viewModel.onEvent(LibraryUiEvent.OpenCreateCollectionDialog)
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Add,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        text = { Text("New collection", maxLines = 1, softWrap = false) }
+                                    )
+                                }
+                            } else {
+                                LibrarySortFloatingPill(
+                                    selectedSort = uiState.selectedSort,
+                                    sortAscending = uiState.sortAscending,
+                                    onSelectSort = { viewModel.onEvent(LibraryUiEvent.SelectSort(it)) },
+                                    onToggleDirection = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) }
+                                )
+                            }
                         }
                     }
                 }
@@ -830,17 +850,36 @@ fun LibraryScreen(
                                                     }
                                                 }
                                             } else if (uiState.collections.isEmpty()) {
-                                                Box(
-                                                    Modifier
+                                                Column(
+                                                    modifier = Modifier
                                                         .fillMaxSize()
                                                         .padding(24.dp),
-                                                    contentAlignment = Alignment.Center
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(
+                                                        12.dp,
+                                                        Alignment.CenterVertically
+                                                    )
                                                 ) {
                                                     Text(
                                                         text = "No collections yet.",
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            viewModel.onEvent(
+                                                                LibraryUiEvent.OpenCreateCollectionDialog
+                                                            )
+                                                        }
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Add,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text("Create collection")
+                                                    }
                                                 }
                                             } else {
                                                 LazyColumn(
@@ -917,6 +956,18 @@ fun LibraryScreen(
             onToggleTag = { viewModel.onEvent(LibraryUiEvent.ToggleTag(it)) },
             onClearTags = { viewModel.onEvent(LibraryUiEvent.ClearTags) },
             onDismiss = { viewModel.onEvent(LibraryUiEvent.DismissFilterSheet) }
+        )
+    }
+
+    if (uiState.showCreateCollectionDialog) {
+        CreateCollectionDialog(
+            confirmLabel = "Create",
+            isCreating = uiState.isCreatingCollection,
+            errorMessage = uiState.createCollectionError,
+            onDismiss = { viewModel.onEvent(LibraryUiEvent.DismissCreateCollectionDialog) },
+            onConfirm = { title, isPrivate ->
+                viewModel.onEvent(LibraryUiEvent.CreateCollection(title, isPrivate))
+            }
         )
     }
 

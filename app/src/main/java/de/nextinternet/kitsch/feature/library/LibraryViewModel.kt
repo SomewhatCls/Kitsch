@@ -59,6 +59,9 @@ data class LibraryUiState(
     val collections: List<CollectionSummary> = emptyList(),
     val selectedCollection: CollectionSummary? = null,
     val collectionGames: List<GameSummary> = emptyList(),
+    val showCreateCollectionDialog: Boolean = false,
+    val isCreatingCollection: Boolean = false,
+    val createCollectionError: String? = null,
     val installedGames: List<InstalledGameItem> = emptyList(),
     val selectedPackageNames: Set<String> = emptySet(),
     val expandedLibraryView: Boolean = true,
@@ -221,6 +224,9 @@ sealed interface LibraryUiEvent {
     data object ClearSelection : LibraryUiEvent
     data class OpenCollection(val collection: CollectionSummary) : LibraryUiEvent
     data object CloseCollection : LibraryUiEvent
+    data object OpenCreateCollectionDialog : LibraryUiEvent
+    data object DismissCreateCollectionDialog : LibraryUiEvent
+    data class CreateCollection(val title: String, val isPrivate: Boolean) : LibraryUiEvent
     data object CheckUpdates : LibraryUiEvent
     data class CheckGameUpdate(val game: InstalledGameItem) : LibraryUiEvent
     data class UpdateGame(val game: InstalledGameItem) : LibraryUiEvent
@@ -486,6 +492,24 @@ class LibraryViewModel @Inject constructor(
             LibraryUiEvent.CloseCollection -> {
                 _uiState.update { it.copy(selectedCollection = null, collectionGames = emptyList()) }
             }
+            LibraryUiEvent.OpenCreateCollectionDialog -> {
+                _uiState.update {
+                    it.copy(
+                        showCreateCollectionDialog = true,
+                        createCollectionError = null
+                    )
+                }
+            }
+            LibraryUiEvent.DismissCreateCollectionDialog -> {
+                _uiState.update {
+                    it.copy(
+                        showCreateCollectionDialog = false,
+                        isCreatingCollection = false,
+                        createCollectionError = null
+                    )
+                }
+            }
+            is LibraryUiEvent.CreateCollection -> createCollection(event.title, event.isPrivate)
             LibraryUiEvent.CheckUpdates -> checkForUpdates()
             is LibraryUiEvent.CheckGameUpdate -> checkForSingleGameUpdate(event.game)
             is LibraryUiEvent.UpdateGame -> startUpdateForGame(event.game)
@@ -566,6 +590,35 @@ class LibraryViewModel @Inject constructor(
                 }
                 .onFailure { error ->
                     _uiState.update { it.copy(isLoading = false, errorMessage = error.message) }
+                }
+        }
+    }
+
+    private fun createCollection(title: String, isPrivate: Boolean) {
+        if (_uiState.value.isCreatingCollection) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCreatingCollection = true, createCollectionError = null) }
+            libraryRepository.createCollection(title = title, isPrivate = isPrivate)
+                .onSuccess { created ->
+                    _uiState.update { state ->
+                        val updated = listOf(created) +
+                            state.collections.filterNot { it.id == created.id }
+                        state.copy(
+                            collections = updated,
+                            isCreatingCollection = false,
+                            showCreateCollectionDialog = false,
+                            createCollectionError = null,
+                            snackbarMessage = "Created \"${created.title}\""
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            isCreatingCollection = false,
+                            createCollectionError = error.message ?: "Could not create collection"
+                        )
+                    }
                 }
         }
     }

@@ -37,6 +37,14 @@ interface ItchApiService {
     ): CollectionGamesResponse
 
     @FormUrlEncoded
+    @POST("collections")
+    suspend fun createCollection(
+        @Field("title") title: String,
+        @Field("private") isPrivate: Boolean = false,
+        @Field("game_id") gameId: Long? = null
+    ): CreateCollectionResponse
+
+    @FormUrlEncoded
     @POST("collections/{collectionId}/add-game")
     suspend fun addGameToCollection(
         @Path("collectionId") collectionId: Long,

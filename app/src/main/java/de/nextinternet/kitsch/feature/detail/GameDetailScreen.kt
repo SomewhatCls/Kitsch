@@ -65,6 +65,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -155,6 +156,7 @@ import de.nextinternet.kitsch.domain.model.DescriptionBlock
 import de.nextinternet.kitsch.domain.model.GamePageTheme
 import de.nextinternet.kitsch.domain.model.InstallState
 import de.nextinternet.kitsch.feature.downloads.DownloadProgressSection
+import de.nextinternet.kitsch.feature.library.CreateCollectionDialog
 import de.nextinternet.kitsch.domain.model.TextRun
 
 @OptIn(
@@ -782,10 +784,31 @@ fun GameDetailScreen(
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Add to Collection",
-                        style = MaterialTheme.typography.titleLargeEmphasized
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Add to Collection",
+                            style = MaterialTheme.typography.titleLargeEmphasized
+                        )
+                        if (uiState.isAuthenticated) {
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.onEvent(GameDetailUiEvent.OpenCreateCollectionDialog)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("New")
+                            }
+                        }
+                    }
                     when {
                         !uiState.isAuthenticated -> {
                             Text(
@@ -830,7 +853,7 @@ fun GameDetailScreen(
                         }
                         uiState.collections.isEmpty() -> {
                             Text(
-                                text = "No collections yet.",
+                                text = "No collections yet. Create one to save this game.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 12.dp)
@@ -859,6 +882,17 @@ fun GameDetailScreen(
                     Spacer(modifier = Modifier.height(24.dp))
                 }
             }
+        }
+        if (uiState.showCreateCollectionDialog) {
+            CreateCollectionDialog(
+                confirmLabel = if ((uiState.detail?.gameId ?: 0L) > 0L) "Create & add" else "Create",
+                isCreating = uiState.isCreatingCollection,
+                errorMessage = uiState.createCollectionError,
+                onDismiss = { viewModel.onEvent(GameDetailUiEvent.DismissCreateCollectionDialog) },
+                onConfirm = { title, isPrivate ->
+                    viewModel.onEvent(GameDetailUiEvent.CreateCollectionAndAdd(title, isPrivate))
+                }
+            )
         }
         uiState.uploadPicker?.let { picker ->
             val uploadSheetState = rememberBottomSheetState(

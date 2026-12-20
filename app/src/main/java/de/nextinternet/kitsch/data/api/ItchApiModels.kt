@@ -86,6 +86,12 @@ data class CollectionsResponse(
 )
 
 @Serializable
+data class CreateCollectionResponse(
+    @SerialName("collection") val collection: ItchCollectionDto? = null,
+    @SerialName("errors") val errors: List<String>? = null
+)
+
+@Serializable
 data class ItchCollectionDto(
     @SerialName("id") val id: Long = 0L,
     @SerialName("title") val title: String = "",

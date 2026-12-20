@@ -295,6 +295,34 @@ class LibraryRepository @Inject constructor(
             }
         }
 
+    suspend fun createCollection(
+        title: String,
+        isPrivate: Boolean = false,
+        gameId: Long? = null
+    ): Result<CollectionSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanTitle = title.trim()
+            require(cleanTitle.isNotEmpty()) { "Collection name cannot be empty." }
+            require(cleanTitle.length <= MAX_COLLECTION_TITLE_LENGTH) {
+                "Collection name must be $MAX_COLLECTION_TITLE_LENGTH characters or fewer."
+            }
+            val response = apiService.createCollection(
+                title = cleanTitle,
+                isPrivate = isPrivate,
+                gameId = gameId?.takeIf { it > 0L }
+            )
+            if (!response.errors.isNullOrEmpty()) {
+                error(response.errors.joinToString(", "))
+            }
+            val dto = response.collection ?: error("Collection was not returned by itch.io.")
+            CollectionSummary(
+                id = dto.id,
+                title = dto.title.ifBlank { cleanTitle },
+                gamesCount = dto.gamesCount.coerceAtLeast(if (gameId != null && gameId > 0L) 1 else 0)
+            )
+        }
+    }
+
     suspend fun addGameToCollection(collectionId: Long, gameId: Long): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -437,5 +465,9 @@ class LibraryRepository @Inject constructor(
             isFree = isFree,
             isAndroid = pAndroid
         )
+    }
+
+    companion object {
+        const val MAX_COLLECTION_TITLE_LENGTH = 60
     }
 }
