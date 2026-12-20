@@ -163,6 +163,7 @@ fun GameDetailScreen(
     onRequestUnknownSources: () -> Unit = {},
     onLaunchPackage: (String) -> Unit = {},
     onNavigateToAuth: () -> Unit = {},
+    onOpenGame: (gameUrl: String, gameId: Long, title: String, coverUrl: String?, pageTheme: GamePageTheme?) -> Unit = { _, _, _, _, _ -> },
     viewModel: GameDetailViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -228,6 +229,13 @@ fun GameDetailScreen(
                     }
                 }
                 GameDetailEffect.NavigateToAuth -> onNavigateToAuth()
+                is GameDetailEffect.NavigateToGame -> onOpenGame(
+                    effect.gameUrl,
+                    effect.gameId,
+                    effect.title,
+                    effect.coverUrl,
+                    effect.pageTheme
+                )
             }
         }
     }
@@ -240,8 +248,10 @@ fun GameDetailScreen(
         }
     }
 
-    LaunchedEffect(uiState.detail?.pageTheme) {
-        onPageThemeChanged(uiState.detail?.pageTheme)
+    LaunchedEffect(uiState.detail) {
+        uiState.detail?.let { loaded ->
+            onPageThemeChanged(loaded.pageTheme)
+        }
     }
 
     val displayTitle = uiState.detail?.title ?: uiState.fallbackTitle.ifBlank { "Game Details" }
@@ -581,7 +591,9 @@ fun GameDetailScreen(
                                     ) { _, block ->
                                         DescriptionBlockItem(
                                             block = block,
-                                            onOpenLink = { url -> CustomTabsLauncher.launch(context, url) },
+                                            onOpenLink = { url ->
+                                                viewModel.onEvent(GameDetailUiEvent.OpenDescriptionLink(url))
+                                            },
                                             onImageClick = { url -> viewerImages = listOf(url) to 0 },
                                             modifier = Modifier.padding(horizontal = 16.dp)
                                         )
@@ -685,6 +697,13 @@ fun GameDetailScreen(
                             }
                         }
                     }
+                }
+                if (uiState.isResolvingLink) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                    )
                 }
             }
         }

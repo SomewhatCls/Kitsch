@@ -15,6 +15,7 @@ import de.nextinternet.kitsch.data.repository.LibraryRepository
 import de.nextinternet.kitsch.data.repository.UploadResolver
 import de.nextinternet.kitsch.domain.model.CollectionSummary
 import de.nextinternet.kitsch.domain.model.GameDetail
+import de.nextinternet.kitsch.domain.model.GamePageTheme
 import de.nextinternet.kitsch.domain.model.GameUpload
 import de.nextinternet.kitsch.domain.model.InstallState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URI
 import javax.inject.Inject
 
 sealed interface PendingExternalDownload {
@@ -64,6 +66,7 @@ data class GameDetailUiState(
     val collectionsError: String? = null,
     val showCollectionSheet: Boolean = false,
     val pendingExternalDownload: PendingExternalDownload? = null,
+    val isResolvingLink: Boolean = false,
     val snackbarMessage: String? = null
 )
 
@@ -77,6 +80,7 @@ sealed interface GameDetailUiEvent {
     ) : GameDetailUiEvent
     data object Refresh : GameDetailUiEvent
     data object OpenInCustomTab : GameDetailUiEvent
+    data class OpenDescriptionLink(val url: String) : GameDetailUiEvent
     data object OpenCollectionSheet : GameDetailUiEvent
     data object DismissCollectionSheet : GameDetailUiEvent
     data class AddToCollection(val collectionId: Long) : GameDetailUiEvent
@@ -110,6 +114,13 @@ sealed interface GameDetailEffect {
     data object RequestUnknownSourcesPermission : GameDetailEffect
     data object RequestNotificationPermission : GameDetailEffect
     data object NavigateToAuth : GameDetailEffect
+    data class NavigateToGame(
+        val gameUrl: String,
+        val gameId: Long,
+        val title: String,
+        val coverUrl: String?,
+        val pageTheme: GamePageTheme?
+    ) : GameDetailEffect
 }
 
 @HiltViewModel
@@ -133,6 +144,8 @@ class GameDetailViewModel @Inject constructor(
     private var cachedUploads: List<GameUpload> = emptyList()
     private var latestDownloadTask: DownloadTaskEntity? = null
     private var downloadObserveJob: Job? = null
+    private var linkResolveJob: Job? = null
+    private var resolvingLinkUrl: String? = null
     private var awaitingPurchaseReturn: Boolean = false
     private var confirmedExternalForGameId: Long? = null
 
@@ -196,6 +209,7 @@ class GameDetailViewModel @Inject constructor(
                     _effects.tryEmit(GameDetailEffect.OpenCustomTab(url))
                 }
             }
+            is GameDetailUiEvent.OpenDescriptionLink -> handleDescriptionLink(event.url)
             GameDetailUiEvent.OpenCollectionSheet -> openCollectionSheet()
             GameDetailUiEvent.DismissCollectionSheet -> {
                 _uiState.update { it.copy(showCollectionSheet = false) }
@@ -600,6 +614,103 @@ class GameDetailViewModel @Inject constructor(
                 .onFailure { err ->
                     _uiState.update { it.copy(snackbarMessage = err.message ?: "Could not add to collection") }
                 }
+        }
+    }
+
+    private fun handleDescriptionLink(rawUrl: String) {
+        val canonicalProjectUrl = extractCanonicalItchProjectUrl(rawUrl)
+        if (canonicalProjectUrl == null) {
+            _effects.tryEmit(GameDetailEffect.OpenCustomTab(rawUrl))
+            return
+        }
+
+        val currentCanonical = extractCanonicalItchProjectUrl(
+            _uiState.value.detail?.url ?: _uiState.value.gameUrl
+        )
+        if (currentCanonical != null && currentCanonical.equals(canonicalProjectUrl, ignoreCase = true)) {
+            return
+        }
+
+        if (linkResolveJob?.isActive == true && resolvingLinkUrl == canonicalProjectUrl) {
+            return
+        }
+
+        linkResolveJob?.cancel()
+        resolvingLinkUrl = canonicalProjectUrl
+        linkResolveJob = viewModelScope.launch {
+            _uiState.update { it.copy(isResolvingLink = true) }
+            try {
+                val result = gameDetailRepository.getGameDetail(gameUrl = canonicalProjectUrl)
+                val linkedDetail = result.getOrNull()
+                val isAndroidGame = linkedDetail != null &&
+                    linkedDetail.gameId > 0L &&
+                    linkedDetail.platforms.any { it.equals("Android", ignoreCase = true) }
+
+                if (isAndroidGame) {
+                    _effects.tryEmit(
+                        GameDetailEffect.NavigateToGame(
+                            gameUrl = canonicalProjectUrl,
+                            gameId = linkedDetail.gameId,
+                            title = linkedDetail.title,
+                            coverUrl = linkedDetail.coverUrl,
+                            pageTheme = linkedDetail.pageTheme
+                        )
+                    )
+                } else {
+                    _effects.tryEmit(GameDetailEffect.OpenCustomTab(rawUrl))
+                }
+            } finally {
+                if (resolvingLinkUrl == canonicalProjectUrl) {
+                    resolvingLinkUrl = null
+                    _uiState.update { it.copy(isResolvingLink = false) }
+                }
+            }
+        }
+    }
+
+    companion object {
+        private val NON_CREATOR_ITCH_SUBDOMAINS = setOf(
+            "www",
+            "api",
+            "static",
+            "img",
+            "cdn",
+            "ssl",
+            "blog",
+            "docs",
+            "support"
+        )
+
+        /**
+         * Returns the normalized canonical project URL (`https://<creator>.itch.io/<slug>`)
+         * if [rawUrl] points directly to an itch.io project page, or `null` for external sites,
+         * creator homepages, devlogs, purchase pages, comments, etc.
+         */
+        fun extractCanonicalItchProjectUrl(rawUrl: String): String? {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return null
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+
+            val host = uri.host?.lowercase() ?: return null
+            if (!host.endsWith(".itch.io")) return null
+            val subdomain = host.removeSuffix(".itch.io")
+            if (subdomain.isBlank() || subdomain.contains('.') || subdomain in NON_CREATOR_ITCH_SUBDOMAINS) {
+                return null
+            }
+
+            val segments = uri.path.orEmpty()
+                .split('/')
+                .filter { it.isNotBlank() }
+            if (segments.size != 1) return null
+
+            val slug = segments[0]
+            if (slug.endsWith(".xml", ignoreCase = true) || slug.endsWith(".json", ignoreCase = true)) {
+                return null
+            }
+
+            return "https://$host/$slug"
         }
     }
 }

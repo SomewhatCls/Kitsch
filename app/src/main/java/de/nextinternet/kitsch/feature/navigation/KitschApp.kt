@@ -359,7 +359,18 @@ fun KitschApp(
                             },
                             onRequestUnknownSources = openUnknownSourcesSettings,
                             onLaunchPackage = launchPackage,
-                            onNavigateToAuth = { topLevelBackStack.selectTopLevel(KitschNavKey.Settings) }
+                            onNavigateToAuth = { topLevelBackStack.selectTopLevel(KitschNavKey.Settings) },
+                            onOpenGame = { url, id, title, cover, pageTheme ->
+                                gamePageThemes[url] = pageTheme
+                                topLevelBackStack.push(
+                                    KitschNavKey.Detail(
+                                        gameUrl = url,
+                                        gameId = id,
+                                        title = title,
+                                        coverUrl = cover
+                                    )
+                                )
+                            }
                         )
                     }
                     entry<KitschNavKey.Library>(

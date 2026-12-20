@@ -48,6 +48,13 @@ class TopLevelBackStack<T : Any>(startKey: T) {
         updateBackStack()
     }
 
+    fun push(key: T) {
+        val currentStack = topLevelStacks[topLevelKey] ?: return
+        if (currentStack.lastOrNull() == key) return
+        currentStack.add(key)
+        updateBackStack()
+    }
+
     fun popBackStack(): Boolean {
         val currentStack = topLevelStacks[topLevelKey] ?: return false
         if (currentStack.size > 1) {
