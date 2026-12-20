@@ -4,8 +4,11 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -16,12 +19,15 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -447,44 +453,22 @@ fun LibraryScreen(
                     )
                 } else {
                     Column(
-                        horizontalAlignment = Alignment.End,
-                        modifier = Modifier.animateContentSize(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            )
-                        )
+                        horizontalAlignment = Alignment.End
                     ) {
                         val showUpdateAllFab = pendingUpdateCount > 0 &&
                             uiState.selectedCollection == null &&
                             uiState.selectedTab == LibraryTab.INSTALLED
                         AnimatedVisibility(
                             visible = showUpdateAllFab,
-                            enter = fadeIn(tween(150)) +
+                            enter = fadeIn(tween(180)) +
                                 expandVertically(
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
-                                ) +
-                                scaleIn(
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
+                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                    clip = false
                                 ),
-                            exit = fadeOut(tween(120)) +
+                            exit = fadeOut(tween(140)) +
                                 shrinkVertically(
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
-                                ) +
-                                scaleOut(
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    clip = false
                                 )
                         ) {
                             ExtendedFloatingActionButton(
@@ -501,10 +485,7 @@ fun LibraryScreen(
                                         maxLines = 1,
                                         softWrap = false,
                                         modifier = Modifier.animateContentSize(
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
+                                            animationSpec = tween(240, easing = FastOutSlowInEasing)
                                         )
                                     )
                                 }
@@ -514,31 +495,15 @@ fun LibraryScreen(
                             uiState.isAuthenticated
                         AnimatedVisibility(
                             visible = showAddToCollectionFab,
-                            enter = fadeIn(tween(150)) +
+                            enter = fadeIn(tween(180)) +
                                 expandVertically(
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
-                                ) +
-                                scaleIn(
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
+                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                    clip = false
                                 ),
-                            exit = fadeOut(tween(120)) +
+                            exit = fadeOut(tween(140)) +
                                 shrinkVertically(
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
-                                ) +
-                                scaleOut(
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    clip = false
                                 )
                         ) {
                             ExtendedFloatingActionButton(
@@ -551,24 +516,28 @@ fun LibraryScreen(
                             )
                         }
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.animateContentSize(
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMedium
-                                )
-                            )
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             AnimatedVisibility(
                                 visible = showScrollToTop,
-                                enter = scaleIn() + fadeIn(),
-                                exit = scaleOut() + fadeOut()
+                                enter = fadeIn(tween(180)) +
+                                    expandHorizontally(
+                                        animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                        expandFrom = Alignment.End,
+                                        clip = false
+                                    ),
+                                exit = fadeOut(tween(140)) +
+                                    shrinkHorizontally(
+                                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                        shrinkTowards = Alignment.End,
+                                        clip = false
+                                    )
                             ) {
                                 FloatingActionButton(
                                     onClick = { scrollToTopSmooth(activeListState) },
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(end = 10.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.KeyboardArrowUp,
@@ -578,28 +547,57 @@ fun LibraryScreen(
                             }
                             val isCollectionsRoot = uiState.selectedTab == LibraryTab.COLLECTIONS &&
                                 uiState.selectedCollection == null
-                            if (isCollectionsRoot) {
-                                if (uiState.isAuthenticated) {
-                                    ExtendedFloatingActionButton(
-                                        onClick = {
-                                            viewModel.onEvent(LibraryUiEvent.OpenCreateCollectionDialog)
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Default.Add,
-                                                contentDescription = null
+                            AnimatedContent(
+                                targetState = isCollectionsRoot to uiState.isAuthenticated,
+                                contentAlignment = Alignment.CenterEnd,
+                                transitionSpec = {
+                                    (
+                                        fadeIn(tween(180)) +
+                                            scaleIn(
+                                                initialScale = 0.92f,
+                                                animationSpec = tween(180, easing = FastOutSlowInEasing)
                                             )
-                                        },
-                                        text = { Text("New collection", maxLines = 1, softWrap = false) }
+                                        ) togetherWith (
+                                        fadeOut(tween(120)) +
+                                            scaleOut(
+                                                targetScale = 0.92f,
+                                                animationSpec = tween(120, easing = FastOutSlowInEasing)
+                                            )
+                                        ) using SizeTransform(clip = false)
+                                },
+                                label = "libraryPrimaryFloatingAction"
+                            ) { (collectionsRoot, authed) ->
+                                if (collectionsRoot) {
+                                    if (authed) {
+                                        ExtendedFloatingActionButton(
+                                            onClick = {
+                                                viewModel.onEvent(LibraryUiEvent.OpenCreateCollectionDialog)
+                                            },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.Add,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            text = {
+                                                Text(
+                                                    text = "New collection",
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    LibrarySortFloatingPill(
+                                        selectedSort = uiState.selectedSort,
+                                        sortAscending = uiState.sortAscending,
+                                        onSelectSort = { viewModel.onEvent(LibraryUiEvent.SelectSort(it)) },
+                                        onToggleDirection = {
+                                            viewModel.onEvent(LibraryUiEvent.ToggleSortDirection)
+                                        }
                                     )
                                 }
-                            } else {
-                                LibrarySortFloatingPill(
-                                    selectedSort = uiState.selectedSort,
-                                    sortAscending = uiState.sortAscending,
-                                    onSelectSort = { viewModel.onEvent(LibraryUiEvent.SelectSort(it)) },
-                                    onToggleDirection = { viewModel.onEvent(LibraryUiEvent.ToggleSortDirection) }
-                                )
                             }
                         }
                     }
