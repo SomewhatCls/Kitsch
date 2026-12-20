@@ -50,6 +50,13 @@ sealed interface PendingExternalDownload {
     ) : PendingExternalDownload
 }
 
+data class UploadPickerState(
+    val uploads: List<GameUpload>,
+    val recommendedUploadId: Long?,
+    val downloadKeyId: Long?,
+    val isUpdate: Boolean
+)
+
 data class GameDetailUiState(
     val gameUrl: String = "",
     val fallbackTitle: String = "",
@@ -65,6 +72,7 @@ data class GameDetailUiState(
     val isLoadingCollections: Boolean = false,
     val collectionsError: String? = null,
     val showCollectionSheet: Boolean = false,
+    val uploadPicker: UploadPickerState? = null,
     val pendingExternalDownload: PendingExternalDownload? = null,
     val isResolvingLink: Boolean = false,
     val snackbarMessage: String? = null
@@ -85,6 +93,8 @@ sealed interface GameDetailUiEvent {
     data object DismissCollectionSheet : GameDetailUiEvent
     data class AddToCollection(val collectionId: Long) : GameDetailUiEvent
     data object PrimaryAction : GameDetailUiEvent
+    data class SelectUpload(val upload: GameUpload) : GameDetailUiEvent
+    data object DismissUploadPicker : GameDetailUiEvent
     data object Uninstall : GameDetailUiEvent
     data object ConfirmExternalDownload : GameDetailUiEvent
     data object DismissExternalDownload : GameDetailUiEvent
@@ -216,6 +226,10 @@ class GameDetailViewModel @Inject constructor(
             }
             is GameDetailUiEvent.AddToCollection -> addGameToCollection(event.collectionId)
             GameDetailUiEvent.PrimaryAction -> handlePrimaryAction()
+            is GameDetailUiEvent.SelectUpload -> handleSelectUpload(event.upload)
+            GameDetailUiEvent.DismissUploadPicker -> {
+                _uiState.update { it.copy(uploadPicker = null) }
+            }
             GameDetailUiEvent.Uninstall -> handleUninstall()
             GameDetailUiEvent.ConfirmExternalDownload -> confirmExternalDownload()
             GameDetailUiEvent.DismissExternalDownload -> {
@@ -248,7 +262,8 @@ class GameDetailViewModel @Inject constructor(
                     errorMessage = null,
                     installState = InstallState.Checking,
                     downloadSizeBytes = null,
-                    installedSizeBytes = null
+                    installedSizeBytes = null,
+                    uploadPicker = null
                 )
             }
             gameDetailRepository.getGameDetail(
@@ -384,18 +399,19 @@ class GameDetailViewModel @Inject constructor(
                 _effects.tryEmit(GameDetailEffect.OpenDownloadCaptureWebView(detail.url))
             }
             is InstallState.DownloadAvailable -> {
-                if (state.upload.isExternal) {
+                if (cachedUploads.size > 1) {
                     _uiState.update {
                         it.copy(
-                            pendingExternalDownload = PendingExternalDownload.Upload(
-                                upload = state.upload,
+                            uploadPicker = UploadPickerState(
+                                uploads = cachedUploads,
+                                recommendedUploadId = uploadResolver.recommendedUploadId(cachedUploads),
                                 downloadKeyId = state.downloadKeyId,
                                 isUpdate = false
                             )
                         )
                     }
                 } else {
-                    startUploadDownload(
+                    initiateUploadDownload(
                         detail = detail,
                         upload = state.upload,
                         downloadKeyId = state.downloadKeyId,
@@ -404,24 +420,12 @@ class GameDetailViewModel @Inject constructor(
                 }
             }
             is InstallState.UpdateAvailable -> {
-                if (state.upload.isExternal) {
-                    _uiState.update {
-                        it.copy(
-                            pendingExternalDownload = PendingExternalDownload.Upload(
-                                upload = state.upload,
-                                downloadKeyId = state.downloadKeyId,
-                                isUpdate = true
-                            )
-                        )
-                    }
-                } else {
-                    startUploadDownload(
-                        detail = detail,
-                        upload = state.upload,
-                        downloadKeyId = state.downloadKeyId,
-                        isUpdate = true
-                    )
-                }
+                initiateUploadDownload(
+                    detail = detail,
+                    upload = state.upload,
+                    downloadKeyId = state.downloadKeyId,
+                    isUpdate = true
+                )
             }
             is InstallState.ReadyToInstall -> {
                 if (!apkInstaller.canRequestPackageInstalls()) {
@@ -452,6 +456,44 @@ class GameDetailViewModel @Inject constructor(
                 _effects.tryEmit(GameDetailEffect.LaunchPackage(state.packageName))
             }
             InstallState.Checking, is InstallState.Downloading, InstallState.Installing -> Unit
+        }
+    }
+
+    private fun handleSelectUpload(upload: GameUpload) {
+        val detail = _uiState.value.detail ?: return
+        val picker = _uiState.value.uploadPicker
+        _uiState.update { it.copy(uploadPicker = null) }
+        initiateUploadDownload(
+            detail = detail,
+            upload = upload,
+            downloadKeyId = picker?.downloadKeyId,
+            isUpdate = picker?.isUpdate ?: false
+        )
+    }
+
+    private fun initiateUploadDownload(
+        detail: GameDetail,
+        upload: GameUpload,
+        downloadKeyId: Long?,
+        isUpdate: Boolean
+    ) {
+        if (upload.isExternal) {
+            _uiState.update {
+                it.copy(
+                    pendingExternalDownload = PendingExternalDownload.Upload(
+                        upload = upload,
+                        downloadKeyId = downloadKeyId,
+                        isUpdate = isUpdate
+                    )
+                )
+            }
+        } else {
+            startUploadDownload(
+                detail = detail,
+                upload = upload,
+                downloadKeyId = downloadKeyId,
+                isUpdate = isUpdate
+            )
         }
     }
 

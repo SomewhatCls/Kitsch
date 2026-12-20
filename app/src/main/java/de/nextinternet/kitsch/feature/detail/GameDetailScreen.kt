@@ -52,8 +52,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -87,6 +89,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -94,6 +97,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -793,6 +797,179 @@ fun GameDetailScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+        }
+        uiState.uploadPicker?.let { picker ->
+            val uploadSheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            )
+            ModalBottomSheet(
+                onDismissRequest = { viewModel.onEvent(GameDetailUiEvent.DismissUploadPicker) },
+                sheetState = uploadSheetState,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Choose download",
+                            style = MaterialTheme.typography.titleLargeEmphasized
+                        )
+                        Text(
+                            text = "${picker.uploads.size} files found",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        val lastIndex = picker.uploads.lastIndex
+                        picker.uploads.forEachIndexed { index, upload ->
+                            val isRecommended = upload.id == picker.recommendedUploadId
+                            val itemShape = when {
+                                lastIndex == 0 -> RoundedCornerShape(20.dp)
+                                index == 0 -> RoundedCornerShape(
+                                    topStart = 20.dp,
+                                    topEnd = 20.dp,
+                                    bottomStart = 6.dp,
+                                    bottomEnd = 6.dp
+                                )
+                                index == lastIndex -> RoundedCornerShape(
+                                    topStart = 6.dp,
+                                    topEnd = 6.dp,
+                                    bottomStart = 20.dp,
+                                    bottomEnd = 20.dp
+                                )
+                                else -> RoundedCornerShape(6.dp)
+                            }
+                            val containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            val contentColor = MaterialTheme.colorScheme.onSurface
+                            val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+                            val detailParts = buildList {
+                                upload.userVersion?.takeIf { it.isNotBlank() }?.let { version ->
+                                    add(if (version.startsWith("v", ignoreCase = true)) version else "v$version")
+                                }
+                                if (upload.isExternal) {
+                                    val hostLabel = upload.externalHost?.let { "External · $it" } ?: "External"
+                                    add(hostLabel)
+                                }
+                            }
+                            val showFilename = upload.filename.isNotBlank() &&
+                                !upload.filename.equals(upload.displayName, ignoreCase = true) &&
+                                !upload.isExternal
+
+                            Surface(
+                                onClick = {
+                                    viewModel.onEvent(GameDetailUiEvent.SelectUpload(upload))
+                                },
+                                shape = itemShape,
+                                color = containerColor,
+                                contentColor = contentColor,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = upload.displayName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (showFilename) {
+                                            Text(
+                                                text = upload.filename,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = secondaryTextColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isRecommended || upload.isDemo || detailParts.isNotEmpty()) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                itemVerticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (isRecommended) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    ) {
+                                                        Text(
+                                                            text = "Recommended",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            modifier = Modifier.padding(
+                                                                horizontal = 8.dp,
+                                                                vertical = 2.dp
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                                if (upload.isDemo) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                                                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                                    ) {
+                                                        Text(
+                                                            text = "Demo",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            modifier = Modifier.padding(
+                                                                horizontal = 8.dp,
+                                                                vertical = 2.dp
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                                if (detailParts.isNotEmpty()) {
+                                                    Text(
+                                                        text = detailParts.joinToString(" · "),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = secondaryTextColor,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (upload.sizeBytes > 0L) {
+                                        Text(
+                                            text = formatFileSize(upload.sizeBytes),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = secondaryTextColor,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

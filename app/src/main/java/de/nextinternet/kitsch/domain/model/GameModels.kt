@@ -155,7 +155,8 @@ data class GameUpload(
     val userVersion: String?,
     val updatedAt: String?,
     val isExternal: Boolean = false,
-    val externalHost: String? = null
+    val externalHost: String? = null,
+    val isDemo: Boolean = false
 )
 
 sealed interface InstallState {

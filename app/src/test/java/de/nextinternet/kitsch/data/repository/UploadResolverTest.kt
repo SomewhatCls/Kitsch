@@ -293,4 +293,178 @@ class UploadResolverTest {
         )
         assertEquals(100L, replaced?.id)
     }
+
+    @Test
+    fun `resolveInstallState ReadyToInstall matches the chosen uploadId rather than preferredUpload`() {
+        val uploads = resolver.filterAndroidApkUploads(
+            listOf(
+                ItchUploadDto(
+                    id = 200,
+                    gameId = 7,
+                    filename = "game-fullres.apk",
+                    size = 900_000_000,
+                    pAndroid = true,
+                    buildId = 10
+                ),
+                ItchUploadDto(
+                    id = 201,
+                    gameId = 7,
+                    filename = "game-compressed.apk",
+                    size = 250_000_000,
+                    pAndroid = true,
+                    buildId = 10,
+                    demo = true
+                )
+            )
+        )
+        assertEquals(false, uploads[0].isDemo)
+        assertEquals(true, uploads[1].isDemo)
+
+        val state = resolver.resolveInstallState(
+            isAuthenticated = true,
+            isFree = true,
+            priceLabel = "Free",
+            gameUrl = "https://dev.itch.io/game",
+            downloadKeyId = null,
+            androidUploads = uploads,
+            activeDownload = ActiveDownloadSnapshot(
+                status = "COMPLETED",
+                bytesDownloaded = 250_000_000,
+                totalBytes = 250_000_000,
+                apkFilePath = "/tmp/game-compressed.apk",
+                apkFileExists = true,
+                uploadId = 201L,
+                buildId = 10L
+            ),
+            installed = null
+        )
+
+        assertTrue(state is InstallState.ReadyToInstall)
+        assertEquals(201L, (state as InstallState.ReadyToInstall).upload.id)
+    }
+
+    @Test
+    fun `filters unfetchable and web-gated external links when fetchable uploads exist`() {
+        val uploads = resolver.filterAndroidApkUploads(
+            listOf(
+                ItchUploadDto(
+                    id = 1,
+                    gameId = 50,
+                    filename = "https://play.google.com/store/apps/details?id=com.example.game",
+                    storage = "external",
+                    traits = listOf("p_android")
+                ),
+                ItchUploadDto(
+                    id = 2,
+                    gameId = 50,
+                    filename = "https://mega.nz/file/abc123#key",
+                    storage = "external",
+                    traits = listOf("p_android")
+                ),
+                ItchUploadDto(
+                    id = 3,
+                    gameId = 50,
+                    filename = "https://drive.google.com/file/d/12345/view",
+                    storage = "external",
+                    traits = listOf("p_android")
+                ),
+                ItchUploadDto(
+                    id = 4,
+                    gameId = 50,
+                    filename = "https://www.mediafire.com/file/xyz/game.apk/file",
+                    storage = "external",
+                    traits = listOf("p_android")
+                ),
+                ItchUploadDto(
+                    id = 5,
+                    gameId = 50,
+                    filename = "https://pub-12345.r2.dev/game-compressed.apk",
+                    displayName = "Compressed (Mirror)",
+                    storage = "external",
+                    traits = listOf("p_android")
+                ),
+                ItchUploadDto(
+                    id = 6,
+                    gameId = 50,
+                    filename = "game-fullres.apk",
+                    displayName = "Full Res",
+                    storage = "hosted",
+                    pAndroid = true,
+                    size = 600_000_000
+                )
+            )
+        )
+
+        // Only hosted (6) and directly fetchable R2 external (5) remain; Play Store, MEGA, Drive, MediaFire are dropped
+        assertEquals(listOf(6L, 5L), uploads.map { it.id })
+        assertEquals(6L, resolver.recommendedUploadId(uploads))
+    }
+
+    @Test
+    fun `keeps web-gated external link as fallback when no fetchable upload exists without recommending it`() {
+        val uploads = resolver.filterAndroidApkUploads(
+            listOf(
+                ItchUploadDto(
+                    id = 10,
+                    gameId = 51,
+                    filename = "https://drive.google.com/file/d/12345/view",
+                    storage = "external",
+                    traits = listOf("p_android")
+                ),
+                ItchUploadDto(
+                    id = 11,
+                    gameId = 51,
+                    filename = "https://www.mediafire.com/file/xyz/game.apk/file",
+                    storage = "external",
+                    traits = listOf("p_android")
+                ),
+                ItchUploadDto(
+                    id = 12,
+                    gameId = 51,
+                    filename = "https://mega.nz/file/abc#key",
+                    storage = "external",
+                    traits = listOf("p_android")
+                )
+            )
+        )
+
+        // MEGA is always excluded; Drive & MediaFire remain as WebView capture fallbacks
+        assertEquals(2, uploads.size)
+        assertTrue(uploads.none { it.id == 12L })
+        // Neither should be marked as Recommended
+        assertEquals(null, resolver.recommendedUploadId(uploads))
+    }
+
+    @Test
+    fun `demotes x86-only uploads below ARM or universal and recommends ARM`() {
+        val uploads = resolver.filterAndroidApkUploads(
+            listOf(
+                ItchUploadDto(
+                    id = 20,
+                    gameId = 52,
+                    filename = "game-x86_64.apk",
+                    pAndroid = true,
+                    size = 120_000_000
+                ),
+                ItchUploadDto(
+                    id = 21,
+                    gameId = 52,
+                    filename = "game-arm64-v8a.apk",
+                    pAndroid = true,
+                    size = 90_000_000
+                )
+            )
+        )
+
+        assertEquals(listOf(21L, 20L), uploads.map { it.id })
+        assertEquals(21L, resolver.recommendedUploadId(uploads))
+    }
+
+    @Test
+    fun `recognizes direct dropbox and pixeldrain URLs as fetchable`() {
+        assertEquals(true, UploadResolver.isWebGatedExternalUrl("https://www.dropbox.com/s/abc/game.apk?dl=0"))
+        assertEquals(false, UploadResolver.isWebGatedExternalUrl("https://www.dropbox.com/s/abc/game.apk?dl=1"))
+        assertEquals(true, UploadResolver.isWebGatedExternalUrl("https://pixeldrain.com/u/abc123"))
+        assertEquals(false, UploadResolver.isWebGatedExternalUrl("https://pixeldrain.com/api/file/abc123"))
+    }
 }
