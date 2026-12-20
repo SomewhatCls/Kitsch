@@ -18,9 +18,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -93,7 +91,6 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -664,6 +661,7 @@ fun GameDetailScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = FloatingToolbarDefaults.ScreenOffset)
+                                .pointerInput(Unit) {}
                         ) {
                             val (ctaLabel, ctaIcon, ctaEnabled) = when (val s = uiState.installState) {
                                 InstallState.Checking -> Triple("Checking...", Icons.Default.Download, false)
@@ -1285,7 +1283,6 @@ private fun ZoomableImagePage(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DescriptionBlockItem(
     block: DescriptionBlock,
