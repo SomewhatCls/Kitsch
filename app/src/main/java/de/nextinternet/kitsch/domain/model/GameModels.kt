@@ -165,7 +165,13 @@ sealed interface InstallState {
     data object SignInRequired : InstallState
     data object NoAndroidApk : InstallState
     data class DownloadAvailable(val upload: GameUpload, val downloadKeyId: Long?) : InstallState
-    data class Downloading(val progress: Float?, val bytesDownloaded: Long, val totalBytes: Long) : InstallState
+    data class Downloading(
+        val status: String = "DOWNLOADING",
+        val progress: Float?,
+        val bytesDownloaded: Long,
+        val totalBytes: Long,
+        val statusMessage: String? = null
+    ) : InstallState
     data object Installing : InstallState
     data class ReadyToInstall(val upload: GameUpload, val apkFilePath: String) : InstallState
     data class UpdateAvailable(

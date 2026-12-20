@@ -1,9 +1,6 @@
 package de.nextinternet.kitsch.feature.downloads
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -24,11 +21,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.InstallMobile
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,8 +34,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -198,6 +191,7 @@ fun DownloadsScreen(
                             }
                         },
                         onInstall = { viewModel.onEvent(DownloadsUiEvent.InstallTask(task)) },
+                        onPause = { viewModel.onEvent(DownloadsUiEvent.PauseTask(task.workId)) },
                         onResume = { viewModel.onEvent(DownloadsUiEvent.ResumeTask(task)) },
                         onCancel = { viewModel.onEvent(DownloadsUiEvent.CancelTask(task.workId)) },
                         onRemove = { viewModel.onEvent(DownloadsUiEvent.RemoveTask(task.workId)) }
@@ -214,14 +208,17 @@ private fun DownloadTaskCard(
     task: DownloadTaskEntity,
     onClick: () -> Unit,
     onInstall: () -> Unit,
+    onPause: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val isActive = task.status == "QUEUED" ||
+    val isInProgress = task.status == "QUEUED" ||
         task.status == "RESOLVING" ||
         task.status == "DOWNLOADING" ||
-        task.status == "PAUSED"
+        task.status == "PAUSED" ||
+        task.status == "UNPACKING" ||
+        task.status == "INSTALLING"
     val apkExists by produceState(
         initialValue = false,
         key1 = task.apkFilePath,
@@ -274,108 +271,23 @@ private fun DownloadTaskCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (isActive) {
-                    IconButton(onClick = onCancel) {
-                        Icon(Icons.Default.Cancel, contentDescription = "Cancel download")
-                    }
-                } else {
+                if (!isInProgress) {
                     IconButton(onClick = onRemove) {
                         Icon(Icons.Default.Delete, contentDescription = "Remove download")
                     }
                 }
             }
 
-            if (task.status == "UNPACKING") {
-                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text(
-                    text = "Unpacking archive...",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (isInProgress) {
+                DownloadProgressSection(
+                    status = task.status,
+                    bytesDownloaded = task.bytesDownloaded,
+                    totalBytes = task.totalBytes,
+                    statusMessage = task.errorMessage,
+                    onPause = onPause,
+                    onResume = onResume,
+                    onCancel = onCancel
                 )
-            } else if (task.status == "INSTALLING") {
-                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text(
-                    text = "Preparing install...",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else if (task.status == "PAUSED") {
-                val progress = if (task.totalBytes > 0L) {
-                    (task.bytesDownloaded.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                val progressPrefix = if (task.totalBytes > 0L) {
-                    "${formatMegabytes(task.bytesDownloaded)} / ${formatMegabytes(task.totalBytes)} · "
-                } else if (task.bytesDownloaded > 0L) {
-                    "${formatMegabytes(task.bytesDownloaded)} · "
-                } else {
-                    ""
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "${progressPrefix}${task.errorMessage ?: "Paused · Waiting for connection"}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilledTonalButton(onClick = onResume) {
-                        Icon(
-                            Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Resume")
-                    }
-                }
-            } else if (isActive) {
-                val progress = if (task.status == "DOWNLOADING" && task.totalBytes > 0L) {
-                    (task.bytesDownloaded.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    null
-                }
-                if (progress != null) {
-                    val smoothProgress by animateFloatAsState(
-                        targetValue = progress,
-                        animationSpec = tween(durationMillis = 450, easing = LinearEasing),
-                        label = "downloadsListProgress"
-                    )
-                    LinearWavyProgressIndicator(
-                        progress = { smoothProgress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "${formatMegabytes(task.bytesDownloaded)} / ${formatMegabytes(task.totalBytes)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else if (task.status == "QUEUED") {
-                    LinearProgressIndicator(
-                        progress = { 0f },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "Queued",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(
-                        text = "Starting download...",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             } else if (task.status == "INSTALLED") {
                 Text(
                     text = "Installed",

@@ -13,7 +13,8 @@ data class ActiveDownloadSnapshot(
     val apkFilePath: String?,
     val apkFileExists: Boolean,
     val uploadId: Long,
-    val buildId: Long? = null
+    val buildId: Long? = null,
+    val errorMessage: String? = null
 )
 
 data class InstalledSnapshot(
@@ -147,9 +148,11 @@ class UploadResolver @Inject constructor() {
                 null
             }
             return InstallState.Downloading(
+                status = activeDownload.status,
                 progress = progress,
                 bytesDownloaded = activeDownload.bytesDownloaded,
-                totalBytes = activeDownload.totalBytes
+                totalBytes = activeDownload.totalBytes,
+                statusMessage = activeDownload.errorMessage
             )
         }
 

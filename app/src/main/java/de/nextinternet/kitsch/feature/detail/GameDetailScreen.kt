@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -148,6 +149,7 @@ import de.nextinternet.kitsch.core.network.CustomTabsLauncher
 import de.nextinternet.kitsch.domain.model.DescriptionBlock
 import de.nextinternet.kitsch.domain.model.GamePageTheme
 import de.nextinternet.kitsch.domain.model.InstallState
+import de.nextinternet.kitsch.feature.downloads.DownloadProgressSection
 import de.nextinternet.kitsch.domain.model.TextRun
 
 @OptIn(
@@ -485,13 +487,6 @@ fun GameDetailScreen(
 
                                 when (val currentInstall = uiState.installState) {
                                     is InstallState.Downloading -> {
-                                        val progressLabel = when {
-                                            currentInstall.totalBytes > 0L ->
-                                                "Downloading (${formatMegabytes(currentInstall.bytesDownloaded)} / ${formatMegabytes(currentInstall.totalBytes)})"
-                                            currentInstall.bytesDownloaded > 0L ->
-                                                "Downloading (${formatMegabytes(currentInstall.bytesDownloaded)})"
-                                            else -> "Preparing download..."
-                                        }
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                             shape = RoundedCornerShape(20.dp),
@@ -499,47 +494,16 @@ fun GameDetailScreen(
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 16.dp)
                                         ) {
-                                            Column(
-                                                modifier = Modifier.padding(16.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Text(
-                                                        text = progressLabel,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    IconButton(
-                                                        onClick = { viewModel.onEvent(GameDetailUiEvent.CancelDownload) },
-                                                        modifier = Modifier.size(32.dp)
-                                                    ) {
-                                                        Icon(
-                                                            Icons.Default.Close,
-                                                            contentDescription = "Cancel download",
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                }
-                                                if (currentInstall.progress != null) {
-                                                    val smoothProgress by animateFloatAsState(
-                                                        targetValue = currentInstall.progress,
-                                                        animationSpec = tween(durationMillis = 450, easing = LinearEasing),
-                                                        label = "detailDownloadProgress"
-                                                    )
-                                                    LinearWavyProgressIndicator(
-                                                        progress = { smoothProgress },
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    )
-                                                } else {
-                                                    LinearWavyProgressIndicator(
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    )
-                                                }
-                                            }
+                                            DownloadProgressSection(
+                                                status = currentInstall.status,
+                                                bytesDownloaded = currentInstall.bytesDownloaded,
+                                                totalBytes = currentInstall.totalBytes,
+                                                statusMessage = currentInstall.statusMessage,
+                                                onPause = { viewModel.onEvent(GameDetailUiEvent.PauseDownload) },
+                                                onResume = { viewModel.onEvent(GameDetailUiEvent.ResumeDownload) },
+                                                onCancel = { viewModel.onEvent(GameDetailUiEvent.CancelDownload) },
+                                                modifier = Modifier.padding(16.dp)
+                                            )
                                         }
                                     }
 
@@ -551,18 +515,12 @@ fun GameDetailScreen(
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 16.dp)
                                         ) {
-                                            Column(
-                                                modifier = Modifier.padding(16.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Preparing install...",
-                                                    style = MaterialTheme.typography.labelLarge
-                                                )
-                                                LinearWavyProgressIndicator(
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                            }
+                                            DownloadProgressSection(
+                                                status = "INSTALLING",
+                                                bytesDownloaded = 0L,
+                                                totalBytes = 0L,
+                                                modifier = Modifier.padding(16.dp)
+                                            )
                                         }
                                     }
 
@@ -682,7 +640,12 @@ fun GameDetailScreen(
                                 is InstallState.NotOwned -> Triple("Buy (${s.priceLabel})", Icons.Default.ShoppingCart, true)
                                 InstallState.NoAndroidApk -> Triple("Open on itch.io", Icons.AutoMirrored.Filled.OpenInNew, true)
                                 is InstallState.DownloadAvailable -> Triple("Download", Icons.Default.Download, true)
-                                is InstallState.Downloading -> Triple("Downloading...", Icons.Default.Download, false)
+                                is InstallState.Downloading -> when (s.status) {
+                                    "PAUSED" -> Triple("Resume", Icons.Default.PlayArrow, true)
+                                    "QUEUED" -> Triple("Queued", Icons.Default.Download, false)
+                                    "UNPACKING" -> Triple("Unpacking...", Icons.Default.Download, false)
+                                    else -> Triple("Downloading...", Icons.Default.Download, false)
+                                }
                                 InstallState.Installing -> Triple("Installing...", Icons.Default.InstallMobile, false)
                                 is InstallState.ReadyToInstall -> Triple("Install", Icons.Default.InstallMobile, true)
                                 is InstallState.UpdateAvailable -> Triple("Update", Icons.Default.SystemUpdate, true)
@@ -698,7 +661,16 @@ fun GameDetailScreen(
                                 Text(ctaLabel)
                             }
 
-                            if (uiState.installState is InstallState.Downloading) {
+                            val activeDownloadState = uiState.installState as? InstallState.Downloading
+                            if (activeDownloadState != null && activeDownloadState.status != "UNPACKING") {
+                                if (activeDownloadState.status != "PAUSED") {
+                                    IconButton(onClick = { viewModel.onEvent(GameDetailUiEvent.PauseDownload) }) {
+                                        Icon(
+                                            Icons.Default.Pause,
+                                            contentDescription = "Pause download"
+                                        )
+                                    }
+                                }
                                 IconButton(onClick = { viewModel.onEvent(GameDetailUiEvent.CancelDownload) }) {
                                     Icon(
                                         Icons.Default.Close,
@@ -1480,11 +1452,6 @@ private fun DescriptionInlineImage(
                 }
             }
     )
-}
-
-private fun formatMegabytes(bytes: Long): String {
-    val mb = bytes / (1024.0 * 1024.0)
-    return "${"%.1f".format(mb)} MB"
 }
 
 private fun buildRunsAnnotatedString(

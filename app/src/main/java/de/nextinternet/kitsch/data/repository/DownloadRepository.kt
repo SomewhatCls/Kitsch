@@ -51,10 +51,11 @@ import kotlin.time.Duration.Companion.milliseconds
 class ActiveDownloadRegistry @Inject constructor() {
     private val activeCancels = ConcurrentHashMap<String, () -> Unit>()
     private val cancelledWorkIds = ConcurrentHashMap.newKeySet<String>()
+    private val pausedWorkIds = ConcurrentHashMap.newKeySet<String>()
 
     fun register(workId: String, onCancel: () -> Unit) {
         activeCancels[workId] = onCancel
-        if (workId in cancelledWorkIds) {
+        if (workId in cancelledWorkIds || workId in pausedWorkIds) {
             activeCancels.remove(workId)?.invoke()
         }
     }
@@ -62,25 +63,35 @@ class ActiveDownloadRegistry @Inject constructor() {
     fun unregister(workId: String) {
         activeCancels.remove(workId)
         cancelledWorkIds.remove(workId)
+        pausedWorkIds.remove(workId)
     }
 
     fun cancel(workId: String) {
+        pausedWorkIds.remove(workId)
         cancelledWorkIds.add(workId)
+        activeCancels.remove(workId)?.invoke()
+    }
+
+    fun pause(workId: String) {
+        pausedWorkIds.add(workId)
         activeCancels.remove(workId)?.invoke()
     }
 
     fun isCancelled(workId: String): Boolean = workId in cancelledWorkIds
 
+    fun isPaused(workId: String): Boolean = workId in pausedWorkIds
+
     fun cancelAll() {
         val callbacks = activeCancels.values.toList()
         activeCancels.clear()
         cancelledWorkIds.clear()
+        pausedWorkIds.clear()
         callbacks.forEach { runCatching { it() } }
     }
 
     /**
-     * Aborts any in-flight HTTP call without marking it user-cancelled, so the worker
-     * saves its .part progress and transitions cleanly to PAUSED on network loss.
+     * Aborts any in-flight HTTP call without marking it user-cancelled or user-paused, so the
+     * worker saves its .part progress and transitions cleanly to PAUSED on network loss.
      */
     fun pauseAllActive() {
         val callbacks = activeCancels.values.toList()
@@ -279,8 +290,10 @@ class DownloadRepository @Inject constructor(
             downloadTaskDao.observeAll()
                 .map { tasks ->
                     val hasActive = tasks.any { it.status in ACTIVE_STATUSES }
-                    val hasPaused = tasks.any { it.status == "PAUSED" }
-                    hasActive to hasPaused
+                    val hasAutoResumablePaused = tasks.any {
+                        it.status == "PAUSED" && it.errorMessage != ApkDownloadWorker.USER_PAUSED_MESSAGE
+                    }
+                    hasActive to hasAutoResumablePaused
                 }
                 .distinctUntilChanged()
                 .collect { (hasActive, hasPaused) ->
@@ -341,7 +354,9 @@ class DownloadRepository @Inject constructor(
         if (!isNetworkSatisfied(wifiOnly)) return@withContext
         val tasks = downloadTaskDao.getAll()
         if (tasks.any { it.status in IN_FLIGHT_STATUSES }) return@withContext
-        val paused = tasks.firstOrNull { it.status == "PAUSED" } ?: return@withContext
+        val paused = tasks.firstOrNull {
+            it.status == "PAUSED" && it.errorMessage != ApkDownloadWorker.USER_PAUSED_MESSAGE
+        } ?: return@withContext
         resumeDownload(paused.workId)
     }
 
@@ -425,6 +440,33 @@ class DownloadRepository @Inject constructor(
                 continuation.enqueue()
             }
             Result.success(Unit)
+        }
+    }
+
+    suspend fun pauseDownload(workId: String) = withContext(Dispatchers.IO) {
+        val task = downloadTaskDao.getByWorkId(workId) ?: return@withContext
+        if (task.status !in setOf("QUEUED", "RESOLVING", "DOWNLOADING")) return@withContext
+        val partFile = partialFileFor(task)
+        val savedBytes = if (partFile.exists()) {
+            partFile.length().coerceAtLeast(task.bytesDownloaded)
+        } else {
+            task.bytesDownloaded
+        }
+        downloadTaskDao.updatePaused(
+            workId = workId,
+            bytesDownloaded = savedBytes,
+            totalBytes = task.totalBytes.coerceAtLeast(savedBytes),
+            errorMessage = ApkDownloadWorker.USER_PAUSED_MESSAGE,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        activeDownloadRegistry.pause(workId)
+        downloadNotificationManager.cancelProgress(workId)
+
+        val hasRemainingInFlight = downloadTaskDao.getAll().any {
+            it.workId != workId && it.status in IN_FLIGHT_STATUSES
+        }
+        if (!hasRemainingInFlight) {
+            runCatching { workManager.cancelUniqueWork(DOWNLOAD_QUEUE_WORK_NAME) }
         }
     }
 

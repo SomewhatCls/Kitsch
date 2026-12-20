@@ -206,6 +206,11 @@ class ApkDownloadWorker @AssistedInject constructor(
                     return@withContext Result.success()
                 }
                 is DownloadOutcome.Paused -> {
+                    val isUserPaused = activeDownloadRegistry.isPaused(workId) ||
+                        runCatching {
+                            val current = downloadTaskDao.getByWorkId(workId)
+                            current?.status == "PAUSED" && current.errorMessage == USER_PAUSED_MESSAGE
+                        }.getOrDefault(false)
                     withContext(NonCancellable) {
                         downloadNotificationManager.cancelProgress(workId)
                         val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
@@ -213,9 +218,12 @@ class ApkDownloadWorker @AssistedInject constructor(
                             workId = workId,
                             bytesDownloaded = savedBytes,
                             totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
-                            errorMessage = PAUSED_MESSAGE,
+                            errorMessage = if (isUserPaused) USER_PAUSED_MESSAGE else PAUSED_MESSAGE,
                             updatedAtMillis = System.currentTimeMillis()
                         )
+                    }
+                    if (isUserPaused) {
+                        return@withContext Result.success()
                     }
                     if (isStopped) {
                         throw CancellationException("Download paused due to WorkManager stop")
@@ -317,21 +325,23 @@ class ApkDownloadWorker @AssistedInject constructor(
             }
             Result.success()
         } catch (e: CancellationException) {
-            // WorkManager stopped the coroutine (network lost, OS preemption, or user cancel).
+            // WorkManager stopped the coroutine (network lost, OS preemption, user pause, or user cancel).
             // Preserve the .part file and mark PAUSED unless the user explicitly cancelled.
             withContext(NonCancellable) {
                 downloadNotificationManager.cancelProgress(workId)
-                val currentStatus = runCatching { downloadTaskDao.getByWorkId(workId)?.status }.getOrNull()
-                if (currentStatus == null || currentStatus == "CANCELLED") {
+                val currentTask = runCatching { downloadTaskDao.getByWorkId(workId) }.getOrNull()
+                if (currentTask == null || currentTask.status == "CANCELLED") {
                     runCatching { tempDownloadFile.delete() }
                 } else {
+                    val isUserPaused = activeDownloadRegistry.isPaused(workId) ||
+                        (currentTask.status == "PAUSED" && currentTask.errorMessage == USER_PAUSED_MESSAGE)
                     val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
                     runCatching {
                         downloadTaskDao.updatePaused(
                             workId = workId,
                             bytesDownloaded = savedBytes,
                             totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
-                            errorMessage = PAUSED_MESSAGE,
+                            errorMessage = if (isUserPaused) USER_PAUSED_MESSAGE else PAUSED_MESSAGE,
                             updatedAtMillis = System.currentTimeMillis()
                         )
                     }
@@ -340,22 +350,27 @@ class ApkDownloadWorker @AssistedInject constructor(
             throw e
         } catch (e: IOException) {
             // Transient connectivity loss (Wi-Fi dropped, socket reset, DNS/timeout),
-            // WorkManager coroutine cancellation aborting the OkHttp Call, or user cancel.
+            // WorkManager coroutine cancellation aborting the OkHttp Call, user pause, or user cancel.
             withContext(NonCancellable) {
                 downloadNotificationManager.cancelProgress(workId)
-                val currentStatus = runCatching { downloadTaskDao.getByWorkId(workId)?.status }.getOrNull()
-                if (currentStatus == null || currentStatus == "CANCELLED" || activeDownloadRegistry.isCancelled(workId)) {
+                val currentTask = runCatching { downloadTaskDao.getByWorkId(workId) }.getOrNull()
+                if (currentTask == null || currentTask.status == "CANCELLED" || activeDownloadRegistry.isCancelled(workId)) {
                     runCatching { tempDownloadFile.delete() }
                     return@withContext Result.success()
                 }
+                val isUserPaused = activeDownloadRegistry.isPaused(workId) ||
+                    (currentTask.status == "PAUSED" && currentTask.errorMessage == USER_PAUSED_MESSAGE)
                 val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
                 downloadTaskDao.updatePaused(
                     workId = workId,
                     bytesDownloaded = savedBytes,
                     totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
-                    errorMessage = PAUSED_MESSAGE,
+                    errorMessage = if (isUserPaused) USER_PAUSED_MESSAGE else PAUSED_MESSAGE,
                     updatedAtMillis = System.currentTimeMillis()
                 )
+                if (isUserPaused) {
+                    return@withContext Result.success()
+                }
                 // If WorkManager stopped this worker (e.g. network constraint lost), rethrow
                 // CancellationException so WorkManager reschedules immediately with zero backoff
                 // as soon as connectivity returns.
@@ -570,6 +585,10 @@ class ApkDownloadWorker @AssistedInject constructor(
                         output.flush()
                         return DownloadOutcome.Cancelled
                     }
+                    if (activeDownloadRegistry.isPaused(workId)) {
+                        output.flush()
+                        return DownloadOutcome.Paused
+                    }
                     if (isStopped) {
                         output.flush()
                         val dbStatus = downloadTaskDao.getByWorkId(workId)?.status
@@ -645,6 +664,7 @@ class ApkDownloadWorker @AssistedInject constructor(
     companion object {
         const val STATUS_NEEDS_WEB_CAPTURE = "NEEDS_WEB_CAPTURE"
         const val PAUSED_MESSAGE = "Paused · Waiting for connection"
+        const val USER_PAUSED_MESSAGE = "Paused"
         const val KEY_TASK_ID = "task_id"
         const val KEY_GAME_ID = "game_id"
         const val KEY_GAME_URL = "game_url"

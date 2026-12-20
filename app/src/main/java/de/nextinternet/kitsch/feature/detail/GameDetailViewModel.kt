@@ -95,6 +95,8 @@ sealed interface GameDetailUiEvent {
     data object PrimaryAction : GameDetailUiEvent
     data class SelectUpload(val upload: GameUpload) : GameDetailUiEvent
     data object DismissUploadPicker : GameDetailUiEvent
+    data object PauseDownload : GameDetailUiEvent
+    data object ResumeDownload : GameDetailUiEvent
     data object CancelDownload : GameDetailUiEvent
     data object Uninstall : GameDetailUiEvent
     data object ConfirmExternalDownload : GameDetailUiEvent
@@ -231,6 +233,8 @@ class GameDetailViewModel @Inject constructor(
             GameDetailUiEvent.DismissUploadPicker -> {
                 _uiState.update { it.copy(uploadPicker = null) }
             }
+            GameDetailUiEvent.PauseDownload -> handlePauseDownload()
+            GameDetailUiEvent.ResumeDownload -> handleResumeDownload()
             GameDetailUiEvent.CancelDownload -> handleCancelDownload()
             GameDetailUiEvent.Uninstall -> handleUninstall()
             GameDetailUiEvent.ConfirmExternalDownload -> confirmExternalDownload()
@@ -352,7 +356,8 @@ class GameDetailViewModel @Inject constructor(
                 apkFilePath = it.apkFilePath,
                 apkFileExists = !it.apkFilePath.isNullOrBlank() && File(it.apkFilePath).exists(),
                 uploadId = it.uploadId,
-                buildId = it.buildId
+                buildId = it.buildId,
+                errorMessage = it.errorMessage
             )
         }
         val priceLabel = if (detail.isFree) {
@@ -457,7 +462,12 @@ class GameDetailViewModel @Inject constructor(
             is InstallState.Installed -> {
                 _effects.tryEmit(GameDetailEffect.LaunchPackage(state.packageName))
             }
-            InstallState.Checking, is InstallState.Downloading, InstallState.Installing -> Unit
+            is InstallState.Downloading -> {
+                if (state.status == "PAUSED") {
+                    handleResumeDownload()
+                }
+            }
+            InstallState.Checking, InstallState.Installing -> Unit
         }
     }
 
@@ -496,6 +506,24 @@ class GameDetailViewModel @Inject constructor(
                 downloadKeyId = downloadKeyId,
                 isUpdate = isUpdate
             )
+        }
+    }
+
+    private fun handlePauseDownload() {
+        val workId = latestDownloadTask?.workId ?: return
+        viewModelScope.launch {
+            downloadRepository.pauseDownload(workId)
+        }
+    }
+
+    private fun handleResumeDownload() {
+        val workId = latestDownloadTask?.workId ?: return
+        viewModelScope.launch {
+            downloadRepository.resumeDownload(workId).onFailure { error ->
+                _uiState.update {
+                    it.copy(snackbarMessage = error.message ?: "Unable to resume download")
+                }
+            }
         }
     }
 
