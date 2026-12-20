@@ -174,6 +174,7 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -196,6 +197,7 @@ import de.nextinternet.kitsch.domain.model.InstalledGameItem
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LibraryScreen(
+    isTopEntry: Boolean = true,
     onGameClick: (gameUrl: String, gameId: Long, title: String, coverUrl: String?) -> Unit,
     onLaunchPackage: (String) -> Unit,
     onRequestUnknownSources: () -> Unit = {},
@@ -270,37 +272,58 @@ fun LibraryScreen(
             }
     }
 
-    LaunchedEffect(pagerState.settledPage) {
-        val settledTab = tabs[pagerState.settledPage]
-        if (settledTab != uiState.selectedTab) {
-            viewModel.onEvent(LibraryUiEvent.SelectTab(settledTab))
-        }
-        val destList = when (settledTab) {
-            LibraryTab.INSTALLED -> installedListState
-            LibraryTab.OWNED -> ownedListState
-            LibraryTab.COLLECTIONS -> collectionsListState
-        }
-        val limit = scrollBehavior.state.heightOffsetLimit
-        val targetOffset = if (destList.firstVisibleItemIndex > 0) {
-            limit
-        } else {
-            (-destList.firstVisibleItemScrollOffset.toFloat()).coerceIn(limit, 0f)
-        }
-        if (abs(scrollBehavior.state.heightOffset - targetOffset) > 0.5f) {
-            animate(
-                initialValue = scrollBehavior.state.heightOffset,
-                targetValue = targetOffset,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-            ) { value, _ ->
-                scrollBehavior.state.heightOffset = value
+    var pendingProgrammaticPage by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .drop(1)
+            .collectLatest { page ->
+                val pending = pendingProgrammaticPage
+                if (pending != null && pending != page) return@collectLatest
+                val settledTab = tabs[page]
+                if (settledTab != uiState.selectedTab) {
+                    viewModel.onEvent(LibraryUiEvent.SelectTab(settledTab))
+                }
+                val destList = when (settledTab) {
+                    LibraryTab.INSTALLED -> installedListState
+                    LibraryTab.OWNED -> ownedListState
+                    LibraryTab.COLLECTIONS -> collectionsListState
+                }
+                val limit = scrollBehavior.state.heightOffsetLimit
+                val targetOffset = if (destList.firstVisibleItemIndex > 0) {
+                    limit
+                } else {
+                    (-destList.firstVisibleItemScrollOffset.toFloat()).coerceIn(limit, 0f)
+                }
+                if (abs(scrollBehavior.state.heightOffset - targetOffset) > 0.5f) {
+                    animate(
+                        initialValue = scrollBehavior.state.heightOffset,
+                        targetValue = targetOffset,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                    ) { value, _ ->
+                        scrollBehavior.state.heightOffset = value
+                    }
+                }
             }
-        }
     }
 
-    LaunchedEffect(uiState.selectedTab) {
-        val targetIndex = tabs.indexOf(uiState.selectedTab).coerceAtLeast(0)
-        if (!pagerState.isScrollInProgress && pagerState.currentPage != targetIndex) {
-            pagerState.animateScrollToPage(targetIndex)
+    LaunchedEffect(uiState.selectedTab, uiState.selectedCollection) {
+        if (uiState.selectedCollection == null) {
+            val targetIndex = tabs.indexOf(uiState.selectedTab).coerceAtLeast(0)
+            if (pagerState.currentPage != targetIndex || pagerState.currentPageOffsetFraction != 0f) {
+                pendingProgrammaticPage = targetIndex
+                try {
+                    pagerState.animateScrollToPage(targetIndex)
+                } finally {
+                    if (pendingProgrammaticPage == targetIndex) {
+                        pendingProgrammaticPage = null
+                    }
+                }
+            } else {
+                pendingProgrammaticPage = null
+            }
+        } else {
+            pendingProgrammaticPage = null
         }
     }
 
@@ -343,8 +366,24 @@ fun LibraryScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    BackHandler(enabled = uiState.isSelectionMode) {
-        viewModel.onEvent(LibraryUiEvent.ClearSelection)
+    val hasInternalBackState = uiState.isSelectionMode ||
+        uiState.searchQuery.isNotBlank() ||
+        uiState.selectedTags.isNotEmpty() ||
+        uiState.selectedCollection != null
+
+    BackHandler(enabled = isTopEntry && hasInternalBackState) {
+        when {
+            uiState.isSelectionMode -> viewModel.onEvent(LibraryUiEvent.ClearSelection)
+            uiState.searchQuery.isNotBlank() -> {
+                searchFocusEnabled = false
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                searchFieldState.clearText()
+                viewModel.onEvent(LibraryUiEvent.SearchQueryChanged(""))
+            }
+            uiState.selectedTags.isNotEmpty() -> viewModel.onEvent(LibraryUiEvent.ClearTags)
+            uiState.selectedCollection != null -> viewModel.onEvent(LibraryUiEvent.CloseCollection)
+        }
     }
 
     LaunchedEffect(Unit) {

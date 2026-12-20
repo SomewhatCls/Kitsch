@@ -1,5 +1,6 @@
 package de.nextinternet.kitsch.feature.browse
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -127,6 +128,7 @@ import kotlin.math.abs
 )
 @Composable
 fun BrowseScreen(
+    isTopEntry: Boolean = true,
     externalTagFilter: String? = null,
     onConsumeExternalTag: () -> Unit = {},
     resetToDefault: Boolean = false,
@@ -204,6 +206,20 @@ fun BrowseScreen(
     val resetFilteredScroll: () -> Unit = {
         scrollBehavior.state.heightOffset = 0f
         coroutineScope.launch { filteredGridState.scrollToItem(0) }
+    }
+
+    BackHandler(enabled = isTopEntry && (uiState.isSearching || uiState.hasActiveFilters)) {
+        if (uiState.isSearching) {
+            searchFocusEnabled = false
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            searchFieldState.clearText()
+            viewModel.onEvent(BrowseUiEvent.SearchQueryChanged(""))
+            resetFilteredScroll()
+        } else if (uiState.hasActiveFilters) {
+            viewModel.onEvent(BrowseUiEvent.ClearFilters)
+            resetFilteredScroll()
+        }
     }
 
     var pendingProgrammaticPage by remember { mutableStateOf<Int?>(null) }

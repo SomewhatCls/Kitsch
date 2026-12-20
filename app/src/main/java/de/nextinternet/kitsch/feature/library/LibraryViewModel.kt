@@ -17,6 +17,7 @@ import de.nextinternet.kitsch.domain.model.CollectionSummary
 import de.nextinternet.kitsch.domain.model.GameSummary
 import de.nextinternet.kitsch.domain.model.InstalledGameItem
 import de.nextinternet.kitsch.domain.model.OwnedGameItem
+import de.nextinternet.kitsch.feature.navigation.TabCategoryMemory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -305,10 +306,13 @@ class LibraryViewModel @Inject constructor(
     private val apkInstaller: ApkInstaller,
     private val installEventBus: InstallEventBus,
     private val tokenStore: EncryptedAuthTokenStore,
-    private val userPreferencesStore: UserPreferencesStore
+    private val userPreferencesStore: UserPreferencesStore,
+    private val tabCategoryMemory: TabCategoryMemory
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(LibraryUiState())
+    private val _uiState = MutableStateFlow(
+        LibraryUiState(selectedTab = tabCategoryMemory.libraryTab)
+    )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
     private val _effects = MutableSharedFlow<LibraryEffect>(extraBufferCapacity = 2)
@@ -433,6 +437,7 @@ class LibraryViewModel @Inject constructor(
     fun onEvent(event: LibraryUiEvent) {
         when (event) {
             is LibraryUiEvent.SelectTab -> {
+                tabCategoryMemory.libraryTab = event.tab
                 _uiState.update {
                     it.copy(
                         selectedTab = event.tab,

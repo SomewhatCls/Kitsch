@@ -9,6 +9,7 @@ import de.nextinternet.kitsch.data.settings.UserPreferencesStore
 import de.nextinternet.kitsch.domain.model.BrowsePriceFilter
 import de.nextinternet.kitsch.domain.model.BrowseSort
 import de.nextinternet.kitsch.domain.model.GameSummary
+import de.nextinternet.kitsch.feature.navigation.TabCategoryMemory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -85,6 +86,7 @@ sealed interface BrowseUiEvent {
     data class ToggleTag(val tagSlug: String) : BrowseUiEvent
     data class SetSingleTag(val tagSlug: String) : BrowseUiEvent
     data object ClearTags : BrowseUiEvent
+    data object ClearFilters : BrowseUiEvent
     data class SearchQueryChanged(val query: String) : BrowseUiEvent
     data object OpenTagSheet : BrowseUiEvent
     data object DismissTagSheet : BrowseUiEvent
@@ -96,10 +98,13 @@ class BrowseViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
     private val libraryRepository: LibraryRepository,
     private val tokenStore: EncryptedAuthTokenStore,
-    private val userPreferencesStore: UserPreferencesStore
+    private val userPreferencesStore: UserPreferencesStore,
+    private val tabCategoryMemory: TabCategoryMemory
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(BrowseUiState())
+    private val _uiState = MutableStateFlow(
+        BrowseUiState(selectedSort = tabCategoryMemory.browseSort)
+    )
     val uiState: StateFlow<BrowseUiState> = _uiState.asStateFlow()
 
     private var filteredLoadJob: Job? = null
@@ -204,6 +209,7 @@ class BrowseViewModel @Inject constructor(
                 }
             }
             is BrowseUiEvent.SelectSort -> {
+                tabCategoryMemory.browseSort = event.sort
                 val state = _uiState.value
                 val leavingFiltered = !state.isCategoryMode || state.searchQuery.isNotBlank()
                 if (state.selectedSort != event.sort || leavingFiltered) {
@@ -279,6 +285,22 @@ class BrowseViewModel @Inject constructor(
                     }
                 }
             }
+            BrowseUiEvent.ClearFilters -> {
+                if (_uiState.value.hasActiveFilters) {
+                    _uiState.update {
+                        it.copy(
+                            selectedTags = emptyList(),
+                            priceFilter = BrowsePriceFilter.ALL
+                        )
+                    }
+                    val updated = _uiState.value
+                    if (updated.isCategoryMode) {
+                        loadCategoryInitialPage(updated.selectedSort, isRefresh = false)
+                    } else {
+                        loadFilteredInitialPage(isRefresh = false)
+                    }
+                }
+            }
             is BrowseUiEvent.SearchQueryChanged -> handleSearchQuery(event.query)
             BrowseUiEvent.OpenTagSheet -> _uiState.update { it.copy(showTagSheet = true) }
             BrowseUiEvent.DismissTagSheet -> _uiState.update { it.copy(showTagSheet = false) }
@@ -288,6 +310,7 @@ class BrowseViewModel @Inject constructor(
 
     private fun resetToDefault() {
         searchDebounceJob?.cancel()
+        tabCategoryMemory.browseSort = BrowseSort.POPULAR
         _uiState.update {
             it.copy(
                 selectedSort = BrowseSort.POPULAR,

@@ -325,6 +325,7 @@ fun KitschApp(
                         )
                     ) {
                         BrowseScreen(
+                            isTopEntry = currentTopKey == KitschNavKey.Browse,
                             externalTagFilter = pendingBrowseTag,
                             onConsumeExternalTag = { pendingBrowseTag = null },
                             resetToDefault = pendingBrowseReset,
@@ -381,6 +382,7 @@ fun KitschApp(
                         )
                     ) {
                         LibraryScreen(
+                            isTopEntry = currentTopKey == KitschNavKey.Library,
                             onGameClick = { url, id, title, cover ->
                                 topLevelBackStack.navigate(
                                     KitschNavKey.Detail(
