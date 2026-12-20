@@ -503,10 +503,27 @@ fun GameDetailScreen(
                                                 modifier = Modifier.padding(16.dp),
                                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Text(
-                                                    text = progressLabel,
-                                                    style = MaterialTheme.typography.labelLarge
-                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = progressLabel,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    IconButton(
+                                                        onClick = { viewModel.onEvent(GameDetailUiEvent.CancelDownload) },
+                                                        modifier = Modifier.size(32.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Close,
+                                                            contentDescription = "Cancel download",
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
                                                 if (currentInstall.progress != null) {
                                                     val smoothProgress by animateFloatAsState(
                                                         targetValue = currentInstall.progress,
@@ -679,6 +696,15 @@ fun GameDetailScreen(
                                 Icon(ctaIcon, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(ctaLabel)
+                            }
+
+                            if (uiState.installState is InstallState.Downloading) {
+                                IconButton(onClick = { viewModel.onEvent(GameDetailUiEvent.CancelDownload) }) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Cancel download"
+                                    )
+                                }
                             }
 
                             if (uiState.installState is InstallState.Installed ||

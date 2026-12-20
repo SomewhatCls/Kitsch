@@ -95,6 +95,7 @@ sealed interface GameDetailUiEvent {
     data object PrimaryAction : GameDetailUiEvent
     data class SelectUpload(val upload: GameUpload) : GameDetailUiEvent
     data object DismissUploadPicker : GameDetailUiEvent
+    data object CancelDownload : GameDetailUiEvent
     data object Uninstall : GameDetailUiEvent
     data object ConfirmExternalDownload : GameDetailUiEvent
     data object DismissExternalDownload : GameDetailUiEvent
@@ -230,6 +231,7 @@ class GameDetailViewModel @Inject constructor(
             GameDetailUiEvent.DismissUploadPicker -> {
                 _uiState.update { it.copy(uploadPicker = null) }
             }
+            GameDetailUiEvent.CancelDownload -> handleCancelDownload()
             GameDetailUiEvent.Uninstall -> handleUninstall()
             GameDetailUiEvent.ConfirmExternalDownload -> confirmExternalDownload()
             GameDetailUiEvent.DismissExternalDownload -> {
@@ -494,6 +496,14 @@ class GameDetailViewModel @Inject constructor(
                 downloadKeyId = downloadKeyId,
                 isUpdate = isUpdate
             )
+        }
+    }
+
+    private fun handleCancelDownload() {
+        val workId = latestDownloadTask?.workId ?: return
+        viewModelScope.launch {
+            downloadRepository.cancelDownload(workId)
+            _uiState.update { it.copy(snackbarMessage = "Download cancelled") }
         }
     }
 
