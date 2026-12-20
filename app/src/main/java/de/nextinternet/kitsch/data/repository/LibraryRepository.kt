@@ -293,8 +293,8 @@ class LibraryRepository @Inject constructor(
                 } catch (e: HttpException) {
                     if (e.code() == 403) {
                         error(
-                            "itch.io denied access to this collection's games (missing collection:view permission). " +
-                                "Sign in with an itch.io API key or an updated OAuth scope to view collection contents."
+                            "Couldn't view games in this collection (missing permission). " +
+                                "Sign out and sign back in to refresh your itch.io permissions."
                         )
                     }
                     throw e
