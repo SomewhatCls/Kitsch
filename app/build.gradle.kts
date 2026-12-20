@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.aboutlibraries.android)
 }
 
 val localProperties = Properties().apply {
@@ -22,7 +23,7 @@ val itchOAuthClientId: String = (
     ).trim().replace("\"", "\\\"")
 
 android {
-    namespace = "com.example.kitsch"
+    namespace = "de.nextinternet.kitsch"
     compileSdk {
         version = release(37) {
             minorApiLevel = 1
@@ -30,7 +31,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.kitsch"
+        applicationId = "de.nextinternet.kitsch"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
@@ -39,14 +40,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "ITCH_OAUTH_CLIENT_ID", "\"$itchOAuthClientId\"")
         buildConfigField("String", "ITCH_OAUTH_REDIRECT_URI", "\"kitsch://oauth/callback\"")
+        buildConfigField("String", "GITHUB_REPO", "\"SomewhatCls/Kitsch\"")
     }
 
     buildTypes {
         release {
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
     compileOptions {
@@ -112,6 +116,10 @@ dependencies {
     // Custom Tabs & WorkManager
     implementation(libs.androidx.browser)
     implementation(libs.androidx.work.runtime.ktx)
+
+    // Open-source licenses
+    implementation(libs.aboutlibraries.core)
+    implementation(libs.aboutlibraries.compose.m3)
 
     // Testing
     testImplementation(libs.junit)
