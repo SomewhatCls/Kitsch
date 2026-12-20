@@ -109,8 +109,42 @@ class GameDetailHtmlParser @Inject constructor(
     private fun parseDescriptionBlocks(root: Element): List<DescriptionBlock> {
         val blocks = mutableListOf<DescriptionBlock>()
         collectBlocks(root, blocks)
-        return blocks
+        return groupCompactImageRows(blocks)
     }
+
+    private fun groupCompactImageRows(blocks: List<DescriptionBlock>): List<DescriptionBlock> {
+        if (blocks.size < 2) return blocks
+        val result = mutableListOf<DescriptionBlock>()
+        val pendingRow = mutableListOf<DescriptionBlock.InlineImage>()
+
+        fun flushPendingRow() {
+            when (pendingRow.size) {
+                0 -> Unit
+                1 -> result.add(pendingRow[0])
+                else -> result.add(
+                    DescriptionBlock.ImageRow(
+                        images = pendingRow.toList(),
+                        centered = pendingRow.any { it.centered }
+                    )
+                )
+            }
+            pendingRow.clear()
+        }
+
+        for (block in blocks) {
+            if (block is DescriptionBlock.InlineImage && isGroupableRowImage(block)) {
+                pendingRow.add(block)
+            } else {
+                flushPendingRow()
+                result.add(block)
+            }
+        }
+        flushPendingRow()
+        return result
+    }
+
+    private fun isGroupableRowImage(img: DescriptionBlock.InlineImage): Boolean =
+        img.isCompactIcon || (img.widthPx != null && img.widthPx <= 180)
 
     private fun collectBlocks(container: Element, out: MutableList<DescriptionBlock>) {
         val pendingRuns = mutableListOf<TextRun>()
@@ -347,19 +381,20 @@ class GameDetailHtmlParser @Inject constructor(
         val widthPx = parseHtmlDimensionPx(img, "width")
         val heightPx = parseHtmlDimensionPx(img, "height")
         val linkUrl = img.closest("a")?.attr("abs:href")?.takeIf { it.startsWith("http") }
-
-        if (isSocialMediaIcon(src = src, alt = alt, linkUrl = linkUrl, widthPx = widthPx, heightPx = heightPx)) {
-            return null
-        }
-
         val imgCentered = centered || isCentered(img) || img.parent()?.let { isCentered(it) } == true
+
+        val isSocialLinkIcon = linkUrl != null && isSocialOrPlatformHost(linkUrl) && !isWideBanner(widthPx, heightPx)
+        val isSmallSocialGraphic = isSmallSocialIconGraphic(src = src, alt = alt, widthPx = widthPx, heightPx = heightPx)
+        val isCompactIcon = isSocialLinkIcon || isSmallSocialGraphic
+
         return DescriptionBlock.InlineImage(
             url = src,
             alt = alt,
             widthPx = widthPx,
             heightPx = heightPx,
             linkUrl = linkUrl,
-            centered = imgCentered
+            centered = imgCentered,
+            isCompactIcon = isCompactIcon
         )
     }
 
@@ -380,46 +415,39 @@ class GameDetailHtmlParser @Inject constructor(
         return listOfNotNull(fromAttr, fromStyle).minOrNull()
     }
 
-    private fun isSocialMediaIcon(
-        src: String,
-        alt: String?,
-        linkUrl: String?,
-        widthPx: Int?,
-        heightPx: Int?
-    ): Boolean {
-        val isExplicitLargeBanner =
-            (widthPx != null && widthPx > MAX_SOCIAL_ICON_WIDTH_PX) ||
-                (heightPx != null && heightPx > MAX_SOCIAL_ICON_HEIGHT_PX)
-
-        if (linkUrl != null && isSocialMediaHost(linkUrl) && !isExplicitLargeBanner) {
-            return true
-        }
-
-        val isSmallExplicit = (widthPx != null && widthPx <= 128) || (heightPx != null && heightPx <= 128)
-        if (isSmallExplicit) {
-            val altLower = alt?.lowercase().orEmpty()
-            val fileName = src.substringAfterLast('/').substringBefore('?').lowercase()
-            if (SOCIAL_ICON_KEYWORDS.any { keyword ->
-                    SOCIAL_WORD_REGEX_CACHE.getOrPut(keyword) {
-                        Regex("(^|[^a-z0-9])${Regex.escape(keyword)}([^a-z0-9]|$)")
-                    }.containsMatchIn(altLower) || fileName.contains(keyword)
-                }
-            ) {
-                return true
-            }
-        }
+    private fun isWideBanner(widthPx: Int?, heightPx: Int?): Boolean {
+        if (widthPx != null && widthPx > MAX_SOCIAL_ICON_WIDTH_PX) return true
+        if (heightPx != null && heightPx > MAX_SOCIAL_ICON_HEIGHT_PX) return true
+        if (widthPx != null && heightPx != null && widthPx >= heightPx * 2 && widthPx >= 120) return true
         return false
     }
 
-    private fun isSocialMediaHost(url: String): Boolean {
+    private fun isSmallSocialIconGraphic(
+        src: String,
+        alt: String?,
+        widthPx: Int?,
+        heightPx: Int?
+    ): Boolean {
+        val isSmallExplicit = (widthPx != null && widthPx <= 128) || (heightPx != null && heightPx <= 128)
+        if (!isSmallExplicit) return false
+        val altLower = alt?.lowercase().orEmpty()
+        val fileName = src.substringAfterLast('/').substringBefore('?').lowercase()
+        return SOCIAL_ICON_KEYWORDS.any { keyword ->
+            SOCIAL_WORD_REGEX_CACHE.getOrPut(keyword) {
+                Regex("(^|[^a-z0-9])${Regex.escape(keyword)}([^a-z0-9]|$)")
+            }.containsMatchIn(altLower) || fileName.contains(keyword)
+        }
+    }
+
+    private fun isSocialOrPlatformHost(url: String): Boolean {
         val host = runCatching { URI(url).host }.getOrNull()
             ?.lowercase()
             ?.removePrefix("www.")
             ?.removePrefix("m.")
             ?.removePrefix("mobile.")
             ?: return false
-        if (host in SOCIAL_MEDIA_HOSTS) return true
-        if (SOCIAL_MEDIA_HOSTS.any { host.endsWith(".$it") }) return true
+        if (host in PLATFORM_HOSTS) return true
+        if (PLATFORM_HOSTS.any { host.endsWith(".$it") }) return true
         if (host.startsWith("mastodon.") || host.contains(".mastodon.")) return true
         return false
     }
@@ -684,7 +712,7 @@ class GameDetailHtmlParser @Inject constructor(
         raw.replace("\u200B", "").replace("\uFEFF", "").trim()
 
     private companion object {
-        const val MAX_SOCIAL_ICON_WIDTH_PX = 240
+        const val MAX_SOCIAL_ICON_WIDTH_PX = 200
         const val MAX_SOCIAL_ICON_HEIGHT_PX = 140
 
         val CSS_WIDTH_PX_REGEX = Regex(
@@ -696,7 +724,7 @@ class GameDetailHtmlParser @Inject constructor(
             RegexOption.IGNORE_CASE
         )
 
-        val SOCIAL_MEDIA_HOSTS = setOf(
+        val PLATFORM_HOSTS = setOf(
             "x.com",
             "twitter.com",
             "tiktok.com",
@@ -740,7 +768,12 @@ class GameDetailHtmlParser @Inject constructor(
             "spotify.com",
             "bandcamp.com",
             "newgrounds.com",
-            "gamejolt.com"
+            "gamejolt.com",
+            "store.steampowered.com",
+            "steamcommunity.com",
+            "play.google.com",
+            "apps.apple.com",
+            "github.com"
         )
 
         val SOCIAL_ICON_KEYWORDS = listOf(

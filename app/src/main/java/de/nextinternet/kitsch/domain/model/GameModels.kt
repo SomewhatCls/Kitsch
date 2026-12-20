@@ -98,6 +98,13 @@ sealed interface DescriptionBlock {
         val widthPx: Int? = null,
         val heightPx: Int? = null,
         val linkUrl: String? = null,
+        val centered: Boolean = false,
+        val isCompactIcon: Boolean = false
+    ) : DescriptionBlock
+
+    @Serializable
+    data class ImageRow(
+        val images: List<InlineImage>,
         val centered: Boolean = false
     ) : DescriptionBlock
 

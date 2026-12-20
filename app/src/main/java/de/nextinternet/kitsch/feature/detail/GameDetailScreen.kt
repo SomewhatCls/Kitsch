@@ -1124,68 +1124,38 @@ private fun DescriptionBlockItem(
         }
 
         is DescriptionBlock.InlineImage -> {
-            var decodedSize by remember(block.url) { mutableStateOf<IntSize?>(null) }
-
-            val maxWidthDp = remember(block.widthPx, block.heightPx, decodedSize) {
-                val decoded = decodedSize
-                val htmlWidth = block.widthPx?.takeIf { it > 0 }
-                val htmlHeight = block.heightPx?.takeIf { it > 0 }
-                val aspectFromDecoded = if (decoded != null && decoded.width > 0 && decoded.height > 0) {
-                    decoded.width.toFloat() / decoded.height.toFloat()
-                } else {
-                    null
-                }
-
-                val targetPx = when {
-                    htmlWidth != null && decoded != null && decoded.width > 0 ->
-                        minOf(htmlWidth, decoded.width)
-                    htmlWidth != null -> htmlWidth
-                    htmlHeight != null && aspectFromDecoded != null && decoded != null ->
-                        minOf((htmlHeight * aspectFromDecoded).toInt().coerceAtLeast(1), decoded.width)
-                    decoded != null && decoded.width > 0 -> decoded.width
-                    else -> null
-                }
-                targetPx?.dp ?: Dp.Unspecified
-            }
-
-            val maxHeightDp = block.heightPx?.takeIf { it > 0 }?.dp ?: Dp.Unspecified
-            val cornerRadius = when {
-                maxWidthDp != Dp.Unspecified && maxWidthDp < 64.dp -> 6.dp
-                maxWidthDp != Dp.Unspecified && maxWidthDp < 200.dp -> 12.dp
-                else -> 20.dp
-            }
-
             Box(
                 modifier = modifier.fillMaxWidth(),
                 contentAlignment = if (block.centered) Alignment.Center else Alignment.CenterStart
             ) {
-                val sizeModifier = Modifier
-                    .then(if (maxWidthDp != Dp.Unspecified) Modifier.widthIn(max = maxWidthDp) else Modifier)
-                    .then(if (maxHeightDp != Dp.Unspecified) Modifier.heightIn(max = maxHeightDp) else Modifier)
-                    .fillMaxWidth()
-
-                AsyncImage(
-                    model = block.url,
-                    contentDescription = block.alt,
-                    contentScale = ContentScale.FillWidth,
-                    onSuccess = { state ->
-                        val image = state.result.image
-                        if (image.width > 0 && image.height > 0) {
-                            decodedSize = IntSize(image.width, image.height)
-                        }
-                    },
-                    modifier = sizeModifier
-                        .clip(RoundedCornerShape(cornerRadius))
-                        .let { base ->
-                            when {
-                                !block.linkUrl.isNullOrBlank() ->
-                                    base.clickable { onOpenLink(block.linkUrl) }
-                                maxWidthDp == Dp.Unspecified || maxWidthDp >= 64.dp ->
-                                    base.clickable { onImageClick(block.url) }
-                                else -> base
-                            }
-                        }
+                DescriptionInlineImage(
+                    block = block,
+                    inRow = false,
+                    onOpenLink = onOpenLink,
+                    onImageClick = onImageClick
                 )
+            }
+        }
+
+        is DescriptionBlock.ImageRow -> {
+            FlowRow(
+                horizontalArrangement = if (block.centered) {
+                    Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+                } else {
+                    Arrangement.spacedBy(12.dp)
+                },
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                modifier = modifier.fillMaxWidth()
+            ) {
+                block.images.forEach { imageBlock ->
+                    DescriptionInlineImage(
+                        block = imageBlock,
+                        inRow = true,
+                        onOpenLink = onOpenLink,
+                        onImageClick = onImageClick
+                    )
+                }
             }
         }
 
@@ -1196,6 +1166,98 @@ private fun DescriptionBlockItem(
             )
         }
     }
+}
+
+private const val COMPACT_ICON_MAX_DP = 48
+
+@Composable
+private fun DescriptionInlineImage(
+    block: DescriptionBlock.InlineImage,
+    inRow: Boolean,
+    onOpenLink: (String) -> Unit,
+    onImageClick: (String) -> Unit
+) {
+    var decodedSize by remember(block.url) { mutableStateOf<IntSize?>(null) }
+
+    val maxWidthDp = remember(block.widthPx, block.heightPx, block.isCompactIcon, decodedSize) {
+        val decoded = decodedSize
+        val htmlWidth = block.widthPx?.takeIf { it > 0 }
+        val htmlHeight = block.heightPx?.takeIf { it > 0 }
+        val aspectFromDecoded = if (decoded != null && decoded.width > 0 && decoded.height > 0) {
+            decoded.width.toFloat() / decoded.height.toFloat()
+        } else {
+            null
+        }
+
+        val decodedIsWideBanner = decoded != null && decoded.width >= 160 && decoded.height > 0 &&
+            decoded.width.toFloat() / decoded.height.toFloat() >= 2.0f
+        val htmlIsWideBanner = (htmlWidth != null && htmlWidth > 200) ||
+            (htmlWidth != null && htmlHeight != null && htmlWidth >= htmlHeight * 2 && htmlWidth >= 120)
+        val capAsCompactIcon = block.isCompactIcon && !decodedIsWideBanner && !htmlIsWideBanner
+
+        val rawTargetPx = when {
+            htmlWidth != null && decoded != null && decoded.width > 0 ->
+                minOf(htmlWidth, decoded.width)
+            htmlWidth != null -> htmlWidth
+            htmlHeight != null && aspectFromDecoded != null && decoded != null ->
+                minOf((htmlHeight * aspectFromDecoded).toInt().coerceAtLeast(1), decoded.width)
+            decoded != null && decoded.width > 0 -> decoded.width
+            else -> null
+        }
+
+        val effectiveTargetPx = if (capAsCompactIcon && rawTargetPx != null) {
+            minOf(rawTargetPx, COMPACT_ICON_MAX_DP)
+        } else {
+            rawTargetPx
+        }
+        effectiveTargetPx?.dp ?: Dp.Unspecified
+    }
+
+    val maxHeightDp = block.heightPx?.takeIf { it > 0 }?.dp ?: Dp.Unspecified
+    val cornerRadius = when {
+        maxWidthDp != Dp.Unspecified && maxWidthDp < 64.dp -> 8.dp
+        maxWidthDp != Dp.Unspecified && maxWidthDp < 200.dp -> 12.dp
+        else -> 20.dp
+    }
+
+    val sizeModifier = if (inRow) {
+        when {
+            maxWidthDp != Dp.Unspecified -> Modifier
+                .width(maxWidthDp.coerceAtMost(320.dp))
+                .then(if (maxHeightDp != Dp.Unspecified) Modifier.heightIn(max = maxHeightDp) else Modifier)
+            else -> Modifier
+                .widthIn(max = 280.dp)
+                .then(if (maxHeightDp != Dp.Unspecified) Modifier.heightIn(max = maxHeightDp) else Modifier)
+        }
+    } else {
+        Modifier
+            .then(if (maxWidthDp != Dp.Unspecified) Modifier.widthIn(max = maxWidthDp) else Modifier)
+            .then(if (maxHeightDp != Dp.Unspecified) Modifier.heightIn(max = maxHeightDp) else Modifier)
+            .fillMaxWidth()
+    }
+
+    AsyncImage(
+        model = block.url,
+        contentDescription = block.alt,
+        contentScale = if (maxHeightDp != Dp.Unspecified) ContentScale.Fit else ContentScale.FillWidth,
+        onSuccess = { state ->
+            val image = state.result.image
+            if (image.width > 0 && image.height > 0) {
+                decodedSize = IntSize(image.width, image.height)
+            }
+        },
+        modifier = sizeModifier
+            .clip(RoundedCornerShape(cornerRadius))
+            .let { base ->
+                when {
+                    !block.linkUrl.isNullOrBlank() ->
+                        base.clickable { onOpenLink(block.linkUrl) }
+                    maxWidthDp == Dp.Unspecified || maxWidthDp >= 64.dp ->
+                        base.clickable { onImageClick(block.url) }
+                    else -> base
+                }
+            }
+    )
 }
 
 private fun formatMegabytes(bytes: Long): String {

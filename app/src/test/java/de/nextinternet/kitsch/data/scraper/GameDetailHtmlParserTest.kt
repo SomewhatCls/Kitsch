@@ -241,7 +241,7 @@ class GameDetailHtmlParserTest {
     }
 
     @Test
-    fun `filters social media icons while preserving image dimensions and non-social images`() {
+    fun `groups consecutive compact social icon images into ImageRow while preserving wide banners and links`() {
         val html = """
             <!DOCTYPE html>
             <html>
@@ -253,12 +253,15 @@ class GameDetailHtmlParserTest {
                         <a href="https://x.com/dev"><img src="https://img.itch.zone/x-icon.png" /></a>
                         <a href="https://www.tiktok.com/@dev"><img src="https://img.itch.zone/tt.png" width="48" height="48" /></a>
                         <a href="https://discord.gg/abc123"><img src="https://img.itch.zone/disc.png" style="width: 64px; height: 64px;" /></a>
-                        <a href="https://bsky.app/profile/dev"><img src="https://img.itch.zone/bsky.png" /></a>
                     </p>
-                    <p><img src="https://img.itch.zone/unlinked.png" alt="TikTok" width="32" /></p>
+                    <p><a href="https://bsky.app/profile/dev"><img src="https://img.itch.zone/bsky.png" /></a></p>
                     <p style="text-align: center;">
                         <a href="https://youtube.com/watch?v=123"><img src="https://img.itch.zone/trailer-banner.png" width="600" height="300" alt="Watch Trailer" /></a>
                     </p>
+                    <p style="text-align: center;">
+                        <a href="https://store.steampowered.com/app/12345"><img src="https://img.itch.zone/steam-badge.png" width="180" height="50" alt="Wishlist on Steam" /></a>
+                    </p>
+                    <p>More artwork:</p>
                     <p><img src="https://img.itch.zone/sprite.png" style="width: 96px; height: 96px;" alt="Hero Sprite" /></p>
                     <p><img src="https://img.itch.zone/full.png" width="100%" alt="Full Width Art" /></p>
                 </div>
@@ -272,26 +275,49 @@ class GameDetailHtmlParserTest {
             nowMillis = 5000L
         )
 
-        val images = detail.descriptionBlocks.filterIsInstance<DescriptionBlock.InlineImage>()
-        assertEquals(3, images.size)
+        // Consecutive social icon links (even across adjacent paragraphs) merge into one ImageRow
+        val rows = detail.descriptionBlocks.filterIsInstance<DescriptionBlock.ImageRow>()
+        assertEquals(1, rows.size)
+        val row = rows.first()
+        assertTrue(row.centered)
+        assertEquals(4, row.images.size)
+        assertTrue(row.images.all { it.isCompactIcon })
+        assertEquals("https://x.com/dev", row.images[0].linkUrl)
+        assertEquals("https://www.tiktok.com/@dev", row.images[1].linkUrl)
+        assertEquals(48, row.images[1].widthPx)
+        assertEquals("https://discord.gg/abc123", row.images[2].linkUrl)
+        assertEquals(64, row.images[2].widthPx)
+        assertEquals("https://bsky.app/profile/dev", row.images[3].linkUrl)
 
-        // Large trailer banner preserved with link, dimensions, and centering
-        val banner = images[0]
+        val standaloneImages = detail.descriptionBlocks.filterIsInstance<DescriptionBlock.InlineImage>()
+        assertEquals(4, standaloneImages.size)
+
+        // Large trailer banner preserved as standalone image with link, dimensions, and centering
+        val banner = standaloneImages[0]
         assertEquals("https://img.itch.zone/trailer-banner.png", banner.url)
         assertEquals(600, banner.widthPx)
         assertEquals(300, banner.heightPx)
         assertEquals("https://youtube.com/watch?v=123", banner.linkUrl)
+        assertFalse(banner.isCompactIcon)
         assertTrue(banner.centered)
 
+        // Wide Steam badge (>= 2:1 aspect ratio and >= 120px) preserved as creator image + link (not capped as compact icon)
+        val steamBadge = standaloneImages[1]
+        assertEquals("https://img.itch.zone/steam-badge.png", steamBadge.url)
+        assertEquals(180, steamBadge.widthPx)
+        assertEquals(50, steamBadge.heightPx)
+        assertEquals("https://store.steampowered.com/app/12345", steamBadge.linkUrl)
+        assertFalse(steamBadge.isCompactIcon)
+
         // Small non-social sprite preserved with CSS dimensions
-        val sprite = images[1]
+        val sprite = standaloneImages[2]
         assertEquals("https://img.itch.zone/sprite.png", sprite.url)
         assertEquals(96, sprite.widthPx)
         assertEquals(96, sprite.heightPx)
         assertNull(sprite.linkUrl)
 
         // Percentage width ignored (remains null so UI uses intrinsic size)
-        val full = images[2]
+        val full = standaloneImages[3]
         assertEquals("https://img.itch.zone/full.png", full.url)
         assertNull(full.widthPx)
     }

@@ -39,7 +39,10 @@ class GameDetailRepository @Inject constructor(
         if (!forceRefresh) {
             val cached = gameDetailDao.getByUrl(gameUrl)
             if (cached != null && (now - cached.fetchedAtMillis) < CACHE_TTL_MS) {
-                return@withContext Result.success(cached.toDomain())
+                val decoded = cached.toDomainOrNull()
+                if (decoded != null) {
+                    return@withContext Result.success(decoded)
+                }
             }
         }
 
@@ -97,36 +100,46 @@ class GameDetailRepository @Inject constructor(
         fetchedAtMillis = fetchedAtMillis
     )
 
-    private fun GameDetailEntity.toDomain(): GameDetail = GameDetail(
-        gameId = gameId,
-        url = url,
-        title = title,
-        author = author,
-        authorUrl = authorUrl,
-        description = description,
-        descriptionBlocks = decodeBlocks(descriptionBlocksJson),
-        pageTheme = pageThemeJson?.let { raw ->
-            runCatching { json.decodeFromString(GamePageTheme.serializer(), raw) }.getOrNull()
-        },
-        coverUrl = coverUrl,
-        screenshots = decodeList(screenshotsJson),
-        priceAmount = priceAmount,
-        priceCurrency = priceCurrency,
-        isFree = isFree,
-        ratingValue = ratingValue,
-        ratingCount = ratingCount,
-        genre = genre,
-        status = status,
-        tags = decodeList(tagsJson),
-        platforms = decodeList(platformsJson),
-        fetchedAtMillis = fetchedAtMillis
-    )
+    private fun GameDetailEntity.toDomainOrNull(): GameDetail? {
+        val blocks = decodeBlocksOrNull(descriptionBlocksJson) ?: return null
+        val rawTheme = pageThemeJson
+        val theme = if (rawTheme.isNullOrBlank()) {
+            null
+        } else {
+            runCatching { json.decodeFromString(GamePageTheme.serializer(), rawTheme) }
+                .getOrElse { return null }
+        }
+        return GameDetail(
+            gameId = gameId,
+            url = url,
+            title = title,
+            author = author,
+            authorUrl = authorUrl,
+            description = description,
+            descriptionBlocks = blocks,
+            pageTheme = theme,
+            coverUrl = coverUrl,
+            screenshots = decodeList(screenshotsJson),
+            priceAmount = priceAmount,
+            priceCurrency = priceCurrency,
+            isFree = isFree,
+            ratingValue = ratingValue,
+            ratingCount = ratingCount,
+            genre = genre,
+            status = status,
+            tags = decodeList(tagsJson),
+            platforms = decodeList(platformsJson),
+            fetchedAtMillis = fetchedAtMillis
+        )
+    }
 
     private fun decodeList(raw: String): List<String> =
         runCatching { json.decodeFromString(stringListSerializer, raw) }.getOrDefault(emptyList())
 
-    private fun decodeBlocks(raw: String): List<DescriptionBlock> =
-        runCatching { json.decodeFromString(blockListSerializer, raw) }.getOrDefault(emptyList())
+    private fun decodeBlocksOrNull(raw: String): List<DescriptionBlock>? {
+        if (raw.isBlank() || raw == "[]") return emptyList()
+        return runCatching { json.decodeFromString(blockListSerializer, raw) }.getOrNull()
+    }
 
     companion object {
         const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L // 6 hours
