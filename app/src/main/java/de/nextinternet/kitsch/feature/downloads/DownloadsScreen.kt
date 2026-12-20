@@ -73,7 +73,7 @@ fun DownloadsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    var showClearActiveDialog by remember { mutableStateOf(false) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     val hasActiveDownloads = uiState.tasks.any { task ->
         task.status == "QUEUED" ||
@@ -82,6 +82,23 @@ fun DownloadsScreen(
             task.status == "PAUSED" ||
             task.status == "UNPACKING" ||
             task.status == "INSTALLING"
+    }
+    val hasPendingInstalls by produceState(
+        initialValue = false,
+        key1 = uiState.tasks
+    ) {
+        val completedPaths = uiState.tasks
+            .asSequence()
+            .filter { it.status == "COMPLETED" }
+            .mapNotNull { it.apkFilePath?.takeIf { path -> path.isNotBlank() } }
+            .toList()
+        value = if (completedPaths.isEmpty()) {
+            false
+        } else {
+            withContext(Dispatchers.IO) {
+                completedPaths.any { File(it).exists() }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -100,17 +117,23 @@ fun DownloadsScreen(
         }
     }
 
-    if (showClearActiveDialog) {
+    if (showClearConfirmDialog) {
+        val warningText = when {
+            hasActiveDownloads && hasPendingInstalls ->
+                "This will cancel active downloads, delete downloaded files that haven't been installed yet, and clear the downloads list."
+            hasActiveDownloads ->
+                "This will cancel active downloads and remove all items from the downloads list."
+            else ->
+                "This will delete downloaded files that haven't been installed yet and clear the downloads list."
+        }
         AlertDialog(
-            onDismissRequest = { showClearActiveDialog = false },
+            onDismissRequest = { showClearConfirmDialog = false },
             title = { Text("Clear all downloads?") },
-            text = {
-                Text("This will cancel active downloads and remove all items from the downloads list.")
-            },
+            text = { Text(warningText) },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showClearActiveDialog = false
+                        showClearConfirmDialog = false
                         viewModel.onEvent(DownloadsUiEvent.ClearAll)
                     }
                 ) {
@@ -118,7 +141,7 @@ fun DownloadsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearActiveDialog = false }) {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
                     Text("Cancel")
                 }
             }
@@ -137,8 +160,8 @@ fun DownloadsScreen(
             ) {
                 ExtendedFloatingActionButton(
                     onClick = {
-                        if (hasActiveDownloads) {
-                            showClearActiveDialog = true
+                        if (hasActiveDownloads || hasPendingInstalls) {
+                            showClearConfirmDialog = true
                         } else {
                             viewModel.onEvent(DownloadsUiEvent.ClearAll)
                         }
