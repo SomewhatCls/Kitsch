@@ -24,7 +24,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -34,7 +33,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -187,11 +185,7 @@ import de.nextinternet.kitsch.domain.model.AndroidTag
 import de.nextinternet.kitsch.domain.model.GameSummary
 import de.nextinternet.kitsch.domain.model.InstalledGameItem
 
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    ExperimentalMaterial3ExpressiveApi::class,
-    ExperimentalLayoutApi::class
-)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LibraryScreen(
     onGameClick: (gameUrl: String, gameId: Long, title: String, coverUrl: String?) -> Unit,
@@ -952,7 +946,6 @@ fun LibraryScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SignInPrompt(onNavigateToAuth: () -> Unit) {
     Column(
@@ -1074,7 +1067,6 @@ private fun GameListContent(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun InstalledGamesList(
     games: List<InstalledGameItem>,
@@ -1457,11 +1449,7 @@ private fun InstalledGamesList(
     }
 }
 
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    ExperimentalMaterial3ExpressiveApi::class,
-    ExperimentalLayoutApi::class
-)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryFilterBottomSheet(
     availableTags: List<String>,

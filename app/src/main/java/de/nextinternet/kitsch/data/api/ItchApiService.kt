@@ -61,13 +61,6 @@ interface ItchApiService {
         @Path("gameId") gameId: Long
     ): DownloadSessionResponse
 
-    @GET("uploads/{uploadId}/download")
-    suspend fun getUploadDownloadUrl(
-        @Path("uploadId") uploadId: Long,
-        @Query("download_session_uuid") downloadSessionUuid: String,
-        @Query("download_key_id") downloadKeyId: Long? = null
-    ): DownloadUrlResponse
-
     @GET("wharf/latest")
     suspend fun getWharfLatest(
         @Query("target") target: String,

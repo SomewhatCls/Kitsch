@@ -95,8 +95,6 @@ class UserPreferencesStore @Inject constructor(
 
     val preferences: Flow<UserPreferences> = dataStore.data
 
-    val enableGamePageRecoloring: Flow<Boolean> = dataStore.data.map { it.enableGamePageRecoloring }
-
     val allowNsfwContent: Flow<Boolean> = dataStore.data.map { it.allowNsfwContent }
 
     val noAiOnly: Flow<Boolean> = dataStore.data.map { it.noAiOnly }
