@@ -92,7 +92,14 @@ sealed interface DescriptionBlock {
     data class Quote(val runs: List<TextRun>) : DescriptionBlock
 
     @Serializable
-    data class InlineImage(val url: String, val alt: String? = null) : DescriptionBlock
+    data class InlineImage(
+        val url: String,
+        val alt: String? = null,
+        val widthPx: Int? = null,
+        val heightPx: Int? = null,
+        val linkUrl: String? = null,
+        val centered: Boolean = false
+    ) : DescriptionBlock
 
     @Serializable
     data object Divider : DescriptionBlock

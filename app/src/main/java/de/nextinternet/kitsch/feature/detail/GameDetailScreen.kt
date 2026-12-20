@@ -42,10 +42,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
@@ -123,6 +125,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1121,15 +1124,69 @@ private fun DescriptionBlockItem(
         }
 
         is DescriptionBlock.InlineImage -> {
-            AsyncImage(
-                model = block.url,
-                contentDescription = block.alt,
-                contentScale = ContentScale.FillWidth,
-                modifier = modifier
+            var decodedSize by remember(block.url) { mutableStateOf<IntSize?>(null) }
+
+            val maxWidthDp = remember(block.widthPx, block.heightPx, decodedSize) {
+                val decoded = decodedSize
+                val htmlWidth = block.widthPx?.takeIf { it > 0 }
+                val htmlHeight = block.heightPx?.takeIf { it > 0 }
+                val aspectFromDecoded = if (decoded != null && decoded.width > 0 && decoded.height > 0) {
+                    decoded.width.toFloat() / decoded.height.toFloat()
+                } else {
+                    null
+                }
+
+                val targetPx = when {
+                    htmlWidth != null && decoded != null && decoded.width > 0 ->
+                        minOf(htmlWidth, decoded.width)
+                    htmlWidth != null -> htmlWidth
+                    htmlHeight != null && aspectFromDecoded != null && decoded != null ->
+                        minOf((htmlHeight * aspectFromDecoded).toInt().coerceAtLeast(1), decoded.width)
+                    decoded != null && decoded.width > 0 -> decoded.width
+                    else -> null
+                }
+                targetPx?.dp ?: Dp.Unspecified
+            }
+
+            val maxHeightDp = block.heightPx?.takeIf { it > 0 }?.dp ?: Dp.Unspecified
+            val cornerRadius = when {
+                maxWidthDp != Dp.Unspecified && maxWidthDp < 64.dp -> 6.dp
+                maxWidthDp != Dp.Unspecified && maxWidthDp < 200.dp -> 12.dp
+                else -> 20.dp
+            }
+
+            Box(
+                modifier = modifier.fillMaxWidth(),
+                contentAlignment = if (block.centered) Alignment.Center else Alignment.CenterStart
+            ) {
+                val sizeModifier = Modifier
+                    .then(if (maxWidthDp != Dp.Unspecified) Modifier.widthIn(max = maxWidthDp) else Modifier)
+                    .then(if (maxHeightDp != Dp.Unspecified) Modifier.heightIn(max = maxHeightDp) else Modifier)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { onImageClick(block.url) }
-            )
+
+                AsyncImage(
+                    model = block.url,
+                    contentDescription = block.alt,
+                    contentScale = ContentScale.FillWidth,
+                    onSuccess = { state ->
+                        val image = state.result.image
+                        if (image.width > 0 && image.height > 0) {
+                            decodedSize = IntSize(image.width, image.height)
+                        }
+                    },
+                    modifier = sizeModifier
+                        .clip(RoundedCornerShape(cornerRadius))
+                        .let { base ->
+                            when {
+                                !block.linkUrl.isNullOrBlank() ->
+                                    base.clickable { onOpenLink(block.linkUrl) }
+                                maxWidthDp == Dp.Unspecified || maxWidthDp >= 64.dp ->
+                                    base.clickable { onImageClick(block.url) }
+                                else -> base
+                            }
+                        }
+                )
+            }
         }
 
         DescriptionBlock.Divider -> {

@@ -239,4 +239,60 @@ class GameDetailHtmlParserTest {
         val quote = detail.descriptionBlocks[4] as DescriptionBlock.Quote
         assertEquals("Enter if you dare.", quote.runs.joinToString("") { it.text })
     }
+
+    @Test
+    fun `filters social media icons while preserving image dimensions and non-social images`() {
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <body>
+                <h1 class="game_title">Social Test Game</h1>
+                <div class="formatted_description">
+                    <p>Check out the game!</p>
+                    <p style="text-align: center;">
+                        <a href="https://x.com/dev"><img src="https://img.itch.zone/x-icon.png" /></a>
+                        <a href="https://www.tiktok.com/@dev"><img src="https://img.itch.zone/tt.png" width="48" height="48" /></a>
+                        <a href="https://discord.gg/abc123"><img src="https://img.itch.zone/disc.png" style="width: 64px; height: 64px;" /></a>
+                        <a href="https://bsky.app/profile/dev"><img src="https://img.itch.zone/bsky.png" /></a>
+                    </p>
+                    <p><img src="https://img.itch.zone/unlinked.png" alt="TikTok" width="32" /></p>
+                    <p style="text-align: center;">
+                        <a href="https://youtube.com/watch?v=123"><img src="https://img.itch.zone/trailer-banner.png" width="600" height="300" alt="Watch Trailer" /></a>
+                    </p>
+                    <p><img src="https://img.itch.zone/sprite.png" style="width: 96px; height: 96px;" alt="Hero Sprite" /></p>
+                    <p><img src="https://img.itch.zone/full.png" width="100%" alt="Full Width Art" /></p>
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val detail = parser.parse(
+            html = html,
+            canonicalUrl = "https://dev.itch.io/social-test-game",
+            nowMillis = 5000L
+        )
+
+        val images = detail.descriptionBlocks.filterIsInstance<DescriptionBlock.InlineImage>()
+        assertEquals(3, images.size)
+
+        // Large trailer banner preserved with link, dimensions, and centering
+        val banner = images[0]
+        assertEquals("https://img.itch.zone/trailer-banner.png", banner.url)
+        assertEquals(600, banner.widthPx)
+        assertEquals(300, banner.heightPx)
+        assertEquals("https://youtube.com/watch?v=123", banner.linkUrl)
+        assertTrue(banner.centered)
+
+        // Small non-social sprite preserved with CSS dimensions
+        val sprite = images[1]
+        assertEquals("https://img.itch.zone/sprite.png", sprite.url)
+        assertEquals(96, sprite.widthPx)
+        assertEquals(96, sprite.heightPx)
+        assertNull(sprite.linkUrl)
+
+        // Percentage width ignored (remains null so UI uses intrinsic size)
+        val full = images[2]
+        assertEquals("https://img.itch.zone/full.png", full.url)
+        assertNull(full.widthPx)
+    }
 }

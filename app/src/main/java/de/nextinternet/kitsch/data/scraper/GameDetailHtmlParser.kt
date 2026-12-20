@@ -17,6 +17,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import java.net.URI
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -180,12 +181,13 @@ class GameDetailHtmlParser @Inject constructor(
                         }
                         "img" -> {
                             flushPending(containerCentered)
-                            extractImageBlock(child)?.let { out.add(it) }
+                            extractImageBlock(child, containerCentered)?.let { out.add(it) }
                         }
                         "figure" -> {
                             flushPending(containerCentered)
-                            child.selectFirst("img")?.let { img ->
-                                extractImageBlock(img)?.let { out.add(it) }
+                            val figureCentered = containerCentered || isCentered(child)
+                            child.select("img").forEach { img ->
+                                extractImageBlock(img, figureCentered)?.let { out.add(it) }
                             }
                             val caption = child.selectFirst("figcaption")?.let { trimRuns(collectInlineRuns(it)) }
                             if (!caption.isNullOrEmpty()) {
@@ -202,11 +204,14 @@ class GameDetailHtmlParser @Inject constructor(
                         "script", "style", "iframe", "noscript" -> Unit
                         else -> {
                             // Inline formatting element (strong, em, a, span, etc.)
-                            // Check if it wraps an <img> (common on itch.io: <a href=...><img .../></a>)
-                            val nestedImg = child.selectFirst("img")
-                            if (nestedImg != null && child.text().isBlank()) {
+                            // Check if it wraps <img>(s) (common on itch.io: <a href=...><img .../></a>)
+                            val nestedImgs = child.select("img")
+                            if (nestedImgs.isNotEmpty() && child.text().isBlank()) {
                                 flushPending(containerCentered)
-                                extractImageBlock(nestedImg)?.let { out.add(it) }
+                                val childCentered = containerCentered || isCentered(child)
+                                nestedImgs.forEach { img ->
+                                    extractImageBlock(img, childCentered)?.let { out.add(it) }
+                                }
                             } else {
                                 collectInlineRunsInto(
                                     node = child,
@@ -241,11 +246,12 @@ class GameDetailHtmlParser @Inject constructor(
         for (child in element.childNodes()) {
             if (child is Element && child.tagName().equals("img", ignoreCase = true)) {
                 flush()
-                extractImageBlock(child)?.let { out.add(it) }
+                extractImageBlock(child, centered)?.let { out.add(it) }
             } else if (child is Element && child.selectFirst("img") != null && child.text().isBlank()) {
                 flush()
-                child.selectFirst("img")?.let { img ->
-                    extractImageBlock(img)?.let { out.add(it) }
+                val childCentered = centered || isCentered(child)
+                child.select("img").forEach { img ->
+                    extractImageBlock(img, childCentered)?.let { out.add(it) }
                 }
             } else {
                 collectInlineRunsInto(
@@ -334,11 +340,88 @@ class GameDetailHtmlParser @Inject constructor(
         }
     }
 
-    private fun extractImageBlock(img: Element): DescriptionBlock.InlineImage? {
+    private fun extractImageBlock(img: Element, centered: Boolean = false): DescriptionBlock.InlineImage? {
         val src = img.attr("data-lazy_src").ifBlank { img.attr("abs:src").ifBlank { img.attr("src") } }.trim()
         if (!src.startsWith("http")) return null
         val alt = img.attr("alt").trim().takeIf { it.isNotBlank() }
-        return DescriptionBlock.InlineImage(url = src, alt = alt)
+        val widthPx = parseHtmlDimensionPx(img, "width")
+        val heightPx = parseHtmlDimensionPx(img, "height")
+        val linkUrl = img.closest("a")?.attr("abs:href")?.takeIf { it.startsWith("http") }
+
+        if (isSocialMediaIcon(src = src, alt = alt, linkUrl = linkUrl, widthPx = widthPx, heightPx = heightPx)) {
+            return null
+        }
+
+        val imgCentered = centered || isCentered(img) || img.parent()?.let { isCentered(it) } == true
+        return DescriptionBlock.InlineImage(
+            url = src,
+            alt = alt,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            linkUrl = linkUrl,
+            centered = imgCentered
+        )
+    }
+
+    private fun parseHtmlDimensionPx(element: Element, attrName: String): Int? {
+        val attrVal = element.attr(attrName).trim().lowercase()
+        val fromAttr = if (attrVal.isNotEmpty() && !attrVal.endsWith("%")) {
+            attrVal.removeSuffix("px").trim().toDoubleOrNull()?.toInt()?.takeIf { it > 0 }
+        } else {
+            null
+        }
+
+        val style = element.attr("style")
+        val cssPattern = if (attrName == "width") CSS_WIDTH_PX_REGEX else CSS_HEIGHT_PX_REGEX
+        val fromStyle = cssPattern.findAll(style)
+            .mapNotNull { it.groupValues[1].toDoubleOrNull()?.toInt()?.takeIf { px -> px > 0 } }
+            .minOrNull()
+
+        return listOfNotNull(fromAttr, fromStyle).minOrNull()
+    }
+
+    private fun isSocialMediaIcon(
+        src: String,
+        alt: String?,
+        linkUrl: String?,
+        widthPx: Int?,
+        heightPx: Int?
+    ): Boolean {
+        val isExplicitLargeBanner =
+            (widthPx != null && widthPx > MAX_SOCIAL_ICON_WIDTH_PX) ||
+                (heightPx != null && heightPx > MAX_SOCIAL_ICON_HEIGHT_PX)
+
+        if (linkUrl != null && isSocialMediaHost(linkUrl) && !isExplicitLargeBanner) {
+            return true
+        }
+
+        val isSmallExplicit = (widthPx != null && widthPx <= 128) || (heightPx != null && heightPx <= 128)
+        if (isSmallExplicit) {
+            val altLower = alt?.lowercase().orEmpty()
+            val fileName = src.substringAfterLast('/').substringBefore('?').lowercase()
+            if (SOCIAL_ICON_KEYWORDS.any { keyword ->
+                    SOCIAL_WORD_REGEX_CACHE.getOrPut(keyword) {
+                        Regex("(^|[^a-z0-9])${Regex.escape(keyword)}([^a-z0-9]|$)")
+                    }.containsMatchIn(altLower) || fileName.contains(keyword)
+                }
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isSocialMediaHost(url: String): Boolean {
+        val host = runCatching { URI(url).host }.getOrNull()
+            ?.lowercase()
+            ?.removePrefix("www.")
+            ?.removePrefix("m.")
+            ?.removePrefix("mobile.")
+            ?: return false
+        if (host in SOCIAL_MEDIA_HOSTS) return true
+        if (SOCIAL_MEDIA_HOSTS.any { host.endsWith(".$it") }) return true
+        if (host.startsWith("mastodon.") || host.contains(".mastodon.")) return true
+        return false
     }
 
     private fun hasBlockChildren(element: Element): Boolean {
@@ -599,4 +682,91 @@ class GameDetailHtmlParser @Inject constructor(
 
     private fun sanitizeText(raw: String): String =
         raw.replace("\u200B", "").replace("\uFEFF", "").trim()
+
+    private companion object {
+        const val MAX_SOCIAL_ICON_WIDTH_PX = 240
+        const val MAX_SOCIAL_ICON_HEIGHT_PX = 140
+
+        val CSS_WIDTH_PX_REGEX = Regex(
+            "(?:^|;)\\s*(?:max-)?width\\s*:\\s*(\\d+(?:\\.\\d+)?)\\s*px",
+            RegexOption.IGNORE_CASE
+        )
+        val CSS_HEIGHT_PX_REGEX = Regex(
+            "(?:^|;)\\s*(?:max-)?height\\s*:\\s*(\\d+(?:\\.\\d+)?)\\s*px",
+            RegexOption.IGNORE_CASE
+        )
+
+        val SOCIAL_MEDIA_HOSTS = setOf(
+            "x.com",
+            "twitter.com",
+            "tiktok.com",
+            "instagram.com",
+            "facebook.com",
+            "fb.com",
+            "fb.me",
+            "bsky.app",
+            "threads.net",
+            "discord.gg",
+            "discord.com",
+            "discordapp.com",
+            "twitch.tv",
+            "reddit.com",
+            "tumblr.com",
+            "t.me",
+            "telegram.me",
+            "telegram.org",
+            "linkedin.com",
+            "pinterest.com",
+            "snapchat.com",
+            "vk.com",
+            "linktr.ee",
+            "carrd.co",
+            "mastodon.social",
+            "mastodon.gamedev.place",
+            "mastodon.online",
+            "youtube.com",
+            "youtu.be",
+            "patreon.com",
+            "ko-fi.com",
+            "buymeacoffee.com",
+            "subscribestar.com",
+            "subscribestar.adult",
+            "boosty.to",
+            "fanbox.cc",
+            "pixiv.net",
+            "deviantart.com",
+            "artstation.com",
+            "soundcloud.com",
+            "spotify.com",
+            "bandcamp.com",
+            "newgrounds.com",
+            "gamejolt.com"
+        )
+
+        val SOCIAL_ICON_KEYWORDS = listOf(
+            "twitter",
+            "tiktok",
+            "instagram",
+            "facebook",
+            "discord",
+            "bluesky",
+            "bsky",
+            "mastodon",
+            "threads",
+            "snapchat",
+            "pinterest",
+            "linkedin",
+            "reddit",
+            "twitch",
+            "tumblr",
+            "telegram",
+            "youtube",
+            "patreon",
+            "ko-fi",
+            "kofi",
+            "linktree"
+        )
+
+        val SOCIAL_WORD_REGEX_CACHE = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+    }
 }
