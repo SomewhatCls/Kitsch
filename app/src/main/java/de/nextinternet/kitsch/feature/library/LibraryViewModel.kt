@@ -62,6 +62,11 @@ data class LibraryUiState(
     val showCreateCollectionDialog: Boolean = false,
     val isCreatingCollection: Boolean = false,
     val createCollectionError: String? = null,
+    val showAddGamesSheet: Boolean = false,
+    val isAddingGamesToCollection: Boolean = false,
+    val addGamesError: String? = null,
+    val selectedCollectionIds: Set<Long> = emptySet(),
+    val isDeletingCollections: Boolean = false,
     val installedGames: List<InstalledGameItem> = emptyList(),
     val selectedPackageNames: Set<String> = emptySet(),
     val expandedLibraryView: Boolean = true,
@@ -77,14 +82,53 @@ data class LibraryUiState(
     val errorMessage: String? = null,
     val snackbarMessage: String? = null
 ) {
+    val isCollectionSelectionMode: Boolean
+        get() = selectedCollectionIds.isNotEmpty()
+
     val isSelectionMode: Boolean
-        get() = selectedPackageNames.isNotEmpty()
+        get() = selectedPackageNames.isNotEmpty() || selectedCollectionIds.isNotEmpty()
+
+    val selectedCount: Int
+        get() = if (isCollectionSelectionMode) selectedCollectionIds.size else selectedPackageNames.size
 
     val selectedStorageBytes: Long
         get() = installedGames
             .asSequence()
             .filter { it.packageName in selectedPackageNames }
             .sumOf { it.installedSizeBytes }
+
+    val availableGamesForCollection: List<CollectionCandidateGame>
+        get() {
+            val byId = LinkedHashMap<Long, CollectionCandidateGame>()
+            for (game in installedGames) {
+                if (game.gameId <= 0L) continue
+                byId[game.gameId] = CollectionCandidateGame(
+                    gameId = game.gameId,
+                    title = game.title,
+                    coverUrl = game.coverUrl,
+                    sourceLabel = "Installed"
+                )
+            }
+            for (owned in ownedGames) {
+                val id = owned.game.id
+                if (id <= 0L) continue
+                val existing = byId[id]
+                if (existing != null) {
+                    byId[id] = existing.copy(
+                        coverUrl = existing.coverUrl ?: owned.game.coverUrl,
+                        sourceLabel = "Installed · Owned"
+                    )
+                } else {
+                    byId[id] = CollectionCandidateGame(
+                        gameId = id,
+                        title = owned.game.title,
+                        coverUrl = owned.game.coverUrl,
+                        sourceLabel = "Owned"
+                    )
+                }
+            }
+            return byId.values.sortedBy { it.title.lowercase() }
+        }
 
     val availableLibraryTags: List<String>
         get() {
@@ -221,12 +265,23 @@ sealed interface LibraryUiEvent {
     data object SyncInstalled : LibraryUiEvent
     data class ToggleSelectPackage(val packageName: String) : LibraryUiEvent
     data object SelectAllInstalled : LibraryUiEvent
+    data class ToggleSelectCollection(val collectionId: Long) : LibraryUiEvent
+    data object SelectAllCollections : LibraryUiEvent
+    data object DeleteSelectedCollections : LibraryUiEvent
+    data object DeleteOpenCollection : LibraryUiEvent
     data object ClearSelection : LibraryUiEvent
     data class OpenCollection(val collection: CollectionSummary) : LibraryUiEvent
     data object CloseCollection : LibraryUiEvent
     data object OpenCreateCollectionDialog : LibraryUiEvent
     data object DismissCreateCollectionDialog : LibraryUiEvent
-    data class CreateCollection(val title: String, val isPrivate: Boolean) : LibraryUiEvent
+    data class CreateCollection(
+        val title: String,
+        val isPrivate: Boolean,
+        val gameIds: List<Long> = emptyList()
+    ) : LibraryUiEvent
+    data object OpenAddGamesSheet : LibraryUiEvent
+    data object DismissAddGamesSheet : LibraryUiEvent
+    data class AddGamesToSelectedCollection(val gameIds: List<Long>) : LibraryUiEvent
     data object CheckUpdates : LibraryUiEvent
     data class CheckGameUpdate(val game: InstalledGameItem) : LibraryUiEvent
     data class UpdateGame(val game: InstalledGameItem) : LibraryUiEvent
@@ -381,7 +436,8 @@ class LibraryViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         selectedTab = event.tab,
-                        selectedPackageNames = emptySet()
+                        selectedPackageNames = emptySet(),
+                        selectedCollectionIds = emptySet()
                     )
                 }
                 if (event.tab == LibraryTab.INSTALLED) {
@@ -458,7 +514,10 @@ class LibraryViewModel @Inject constructor(
                         userPreferencesStore.setHasSeenLibraryPullToRefreshHint(true)
                     }
                 }
-                if (_uiState.value.selectedTab == LibraryTab.INSTALLED) {
+                val openCollection = _uiState.value.selectedCollection
+                if (openCollection != null) {
+                    openCollection(openCollection)
+                } else if (_uiState.value.selectedTab == LibraryTab.INSTALLED) {
                     viewModelScope.launch { libraryRepository.syncInstalledGames() }
                     checkForUpdates()
                 } else {
@@ -475,22 +534,63 @@ class LibraryViewModel @Inject constructor(
                     } else {
                         state.selectedPackageNames + event.packageName
                     }
-                    state.copy(selectedPackageNames = next)
+                    state.copy(selectedPackageNames = next, selectedCollectionIds = emptySet())
                 }
             }
             LibraryUiEvent.SelectAllInstalled -> {
                 _uiState.update { state ->
-                    val all = state.installedGames.map { it.packageName }.toSet()
-                    val next = if (state.selectedPackageNames.size == all.size) emptySet() else all
-                    state.copy(selectedPackageNames = next)
+                    val scopePackages = if (state.selectedCollection != null) {
+                        val collectionIds = state.collectionGames.map { it.id }.toSet()
+                        state.installedGames
+                            .filter { it.gameId in collectionIds }
+                            .map { it.packageName }
+                            .toSet()
+                    } else {
+                        state.installedGames.map { it.packageName }.toSet()
+                    }
+                    val next = if (state.selectedPackageNames.size == scopePackages.size &&
+                        scopePackages.isNotEmpty()
+                    ) {
+                        emptySet()
+                    } else {
+                        scopePackages
+                    }
+                    state.copy(selectedPackageNames = next, selectedCollectionIds = emptySet())
                 }
             }
+            is LibraryUiEvent.ToggleSelectCollection -> {
+                _uiState.update { state ->
+                    val next = if (event.collectionId in state.selectedCollectionIds) {
+                        state.selectedCollectionIds - event.collectionId
+                    } else {
+                        state.selectedCollectionIds + event.collectionId
+                    }
+                    state.copy(selectedCollectionIds = next, selectedPackageNames = emptySet())
+                }
+            }
+            LibraryUiEvent.SelectAllCollections -> {
+                _uiState.update { state ->
+                    val all = state.collections.map { it.id }.toSet()
+                    val next = if (state.selectedCollectionIds.size == all.size) emptySet() else all
+                    state.copy(selectedCollectionIds = next, selectedPackageNames = emptySet())
+                }
+            }
+            LibraryUiEvent.DeleteSelectedCollections -> deleteSelectedCollections()
+            LibraryUiEvent.DeleteOpenCollection -> deleteOpenCollection()
             LibraryUiEvent.ClearSelection -> {
-                _uiState.update { it.copy(selectedPackageNames = emptySet()) }
+                _uiState.update {
+                    it.copy(selectedPackageNames = emptySet(), selectedCollectionIds = emptySet())
+                }
             }
             is LibraryUiEvent.OpenCollection -> openCollection(event.collection)
             LibraryUiEvent.CloseCollection -> {
-                _uiState.update { it.copy(selectedCollection = null, collectionGames = emptyList()) }
+                _uiState.update {
+                    it.copy(
+                        selectedCollection = null,
+                        collectionGames = emptyList(),
+                        selectedPackageNames = emptySet()
+                    )
+                }
             }
             LibraryUiEvent.OpenCreateCollectionDialog -> {
                 _uiState.update {
@@ -509,7 +609,29 @@ class LibraryViewModel @Inject constructor(
                     )
                 }
             }
-            is LibraryUiEvent.CreateCollection -> createCollection(event.title, event.isPrivate)
+            is LibraryUiEvent.CreateCollection -> {
+                createCollection(event.title, event.isPrivate, event.gameIds)
+            }
+            LibraryUiEvent.OpenAddGamesSheet -> {
+                _uiState.update {
+                    it.copy(
+                        showAddGamesSheet = true,
+                        addGamesError = null
+                    )
+                }
+            }
+            LibraryUiEvent.DismissAddGamesSheet -> {
+                _uiState.update {
+                    it.copy(
+                        showAddGamesSheet = false,
+                        isAddingGamesToCollection = false,
+                        addGamesError = null
+                    )
+                }
+            }
+            is LibraryUiEvent.AddGamesToSelectedCollection -> {
+                addGamesToSelectedCollection(event.gameIds)
+            }
             LibraryUiEvent.CheckUpdates -> checkForUpdates()
             is LibraryUiEvent.CheckGameUpdate -> checkForSingleGameUpdate(event.game)
             is LibraryUiEvent.UpdateGame -> startUpdateForGame(event.game)
@@ -594,21 +716,35 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    private fun createCollection(title: String, isPrivate: Boolean) {
+    private fun createCollection(
+        title: String,
+        isPrivate: Boolean,
+        gameIds: List<Long> = emptyList()
+    ) {
         if (_uiState.value.isCreatingCollection) return
         viewModelScope.launch {
             _uiState.update { it.copy(isCreatingCollection = true, createCollectionError = null) }
-            libraryRepository.createCollection(title = title, isPrivate = isPrivate)
+            libraryRepository.createCollection(
+                title = title,
+                isPrivate = isPrivate,
+                gameIds = gameIds
+            )
                 .onSuccess { created ->
                     _uiState.update { state ->
                         val updated = listOf(created) +
                             state.collections.filterNot { it.id == created.id }
+                        val msg = if (created.gamesCount > 0) {
+                            val noun = if (created.gamesCount == 1) "game" else "games"
+                            "Created \"${created.title}\" with ${created.gamesCount} $noun"
+                        } else {
+                            "Created \"${created.title}\""
+                        }
                         state.copy(
                             collections = updated,
                             isCreatingCollection = false,
                             showCreateCollectionDialog = false,
                             createCollectionError = null,
-                            snackbarMessage = "Created \"${created.title}\""
+                            snackbarMessage = msg
                         )
                     }
                 }
@@ -617,6 +753,111 @@ class LibraryViewModel @Inject constructor(
                         it.copy(
                             isCreatingCollection = false,
                             createCollectionError = error.message ?: "Could not create collection"
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun addGamesToSelectedCollection(gameIds: List<Long>) {
+        val collection = _uiState.value.selectedCollection ?: return
+        if (_uiState.value.isAddingGamesToCollection || gameIds.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAddingGamesToCollection = true, addGamesError = null) }
+            libraryRepository.addGamesToCollection(
+                collectionId = collection.id,
+                gameIds = gameIds
+            ).onSuccess { addedCount ->
+                val refreshedGames = libraryRepository.fetchCollectionGames(collection.id)
+                    .getOrNull()
+                _uiState.update { state ->
+                    val nextGames = refreshedGames ?: state.collectionGames
+                    val nextCount = maxOf(
+                        collection.gamesCount + addedCount,
+                        nextGames.size
+                    )
+                    val updatedCollection = collection.copy(gamesCount = nextCount)
+                    val noun = if (addedCount == 1) "game" else "games"
+                    state.copy(
+                        selectedCollection = updatedCollection,
+                        collectionGames = nextGames,
+                        collections = state.collections.map {
+                            if (it.id == collection.id) updatedCollection else it
+                        },
+                        isAddingGamesToCollection = false,
+                        showAddGamesSheet = false,
+                        addGamesError = null,
+                        snackbarMessage = "Added $addedCount $noun to \"${collection.title}\""
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isAddingGamesToCollection = false,
+                        addGamesError = error.message ?: "Could not add games to collection"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun deleteSelectedCollections() {
+        val ids = _uiState.value.selectedCollectionIds
+        if (ids.isEmpty() || _uiState.value.isDeletingCollections) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeletingCollections = true) }
+            libraryRepository.deleteCollections(ids)
+                .onSuccess { deletedIds ->
+                    _uiState.update { state ->
+                        val count = deletedIds.size
+                        val noun = if (count == 1) "collection" else "collections"
+                        val clearedSelectedCollection =
+                            if (state.selectedCollection?.id in deletedIds) null else state.selectedCollection
+                        state.copy(
+                            collections = state.collections.filterNot { it.id in deletedIds },
+                            selectedCollection = clearedSelectedCollection,
+                            collectionGames = if (clearedSelectedCollection == null) emptyList() else state.collectionGames,
+                            selectedCollectionIds = state.selectedCollectionIds - deletedIds,
+                            isDeletingCollections = false,
+                            snackbarMessage = "Deleted $count $noun"
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            isDeletingCollections = false,
+                            snackbarMessage = error.message ?: "Could not delete collection"
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun deleteOpenCollection() {
+        val collection = _uiState.value.selectedCollection ?: return
+        if (_uiState.value.isDeletingCollections) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeletingCollections = true) }
+            libraryRepository.deleteCollections(setOf(collection.id))
+                .onSuccess {
+                    _uiState.update { state ->
+                        state.copy(
+                            collections = state.collections.filterNot { it.id == collection.id },
+                            selectedCollection = null,
+                            collectionGames = emptyList(),
+                            selectedCollectionIds = state.selectedCollectionIds - collection.id,
+                            selectedPackageNames = emptySet(),
+                            isDeletingCollections = false,
+                            snackbarMessage = "Deleted \"${collection.title}\""
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            isDeletingCollections = false,
+                            snackbarMessage = error.message ?: "Could not delete collection"
                         )
                     }
                 }

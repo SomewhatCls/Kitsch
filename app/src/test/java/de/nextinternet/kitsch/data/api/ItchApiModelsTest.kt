@@ -65,5 +65,11 @@ class ItchApiModelsTest {
             """{"errors": ["invalid title"]}"""
         )
         assertEquals(listOf("invalid title"), failed.errors)
+
+        val deleted = json.decodeFromString(
+            DeleteCollectionResponse.serializer(),
+            """{"success": true}"""
+        )
+        assertTrue(deleted.success)
     }
 }

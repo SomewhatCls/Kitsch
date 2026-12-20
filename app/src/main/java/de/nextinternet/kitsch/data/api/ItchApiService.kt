@@ -51,6 +51,11 @@ interface ItchApiService {
         @Field("game_id") gameId: Long
     ): CollectionsResponse
 
+    @POST("collections/{collectionId}/delete")
+    suspend fun deleteCollection(
+        @Path("collectionId") collectionId: Long
+    ): DeleteCollectionResponse
+
     @GET("search/games")
     suspend fun searchGames(
         @Query("query") query: String,

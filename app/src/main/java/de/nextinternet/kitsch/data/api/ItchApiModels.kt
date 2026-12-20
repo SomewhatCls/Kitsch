@@ -92,6 +92,12 @@ data class CreateCollectionResponse(
 )
 
 @Serializable
+data class DeleteCollectionResponse(
+    @SerialName("success") val success: Boolean = false,
+    @SerialName("errors") val errors: List<String>? = null
+)
+
+@Serializable
 data class ItchCollectionDto(
     @SerialName("id") val id: Long = 0L,
     @SerialName("title") val title: String = "",

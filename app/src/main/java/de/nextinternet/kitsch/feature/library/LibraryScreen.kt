@@ -162,6 +162,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
@@ -243,6 +244,9 @@ fun LibraryScreen(
     }
 
     var searchFocusEnabled by remember { mutableStateOf(false) }
+    var showDeleteCollectionsDialog by remember { mutableStateOf(false) }
+    var showDeleteOpenCollectionDialog by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
 
     LaunchedEffect(orientation) {
         searchFocusEnabled = false
@@ -364,7 +368,46 @@ fun LibraryScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             floatingActionButton = {
-                if (uiState.isSelectionMode) {
+                if (uiState.isCollectionSelectionMode) {
+                    val count = uiState.selectedCollectionIds.size
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            if (!uiState.isDeletingCollections) {
+                                showDeleteCollectionsDialog = true
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        icon = {
+                            if (uiState.isDeletingCollections) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            } else {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null)
+                            }
+                        },
+                        text = {
+                            Text(
+                                text = if (uiState.isDeletingCollections) {
+                                    "Deleting..."
+                                } else {
+                                    "Delete ($count)"
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.animateContentSize(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            )
+                        }
+                    )
+                } else if (uiState.isSelectionMode) {
                     val count = uiState.selectedPackageNames.size
                     val bytes = uiState.selectedStorageBytes
                     val label = if (bytes > 0L) {
@@ -467,6 +510,46 @@ fun LibraryScreen(
                                 }
                             )
                         }
+                        val showAddToCollectionFab = uiState.selectedCollection != null &&
+                            uiState.isAuthenticated
+                        AnimatedVisibility(
+                            visible = showAddToCollectionFab,
+                            enter = fadeIn(tween(150)) +
+                                expandVertically(
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                ) +
+                                scaleIn(
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                ),
+                            exit = fadeOut(tween(120)) +
+                                shrinkVertically(
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                ) +
+                                scaleOut(
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                        ) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    viewModel.onEvent(LibraryUiEvent.OpenAddGamesSheet)
+                                },
+                                modifier = Modifier.padding(bottom = 12.dp),
+                                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                                text = { Text("Add games", maxLines = 1, softWrap = false) }
+                            )
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -524,13 +607,13 @@ fun LibraryScreen(
             },
         topBar = {
             val topBarSubtitle = when {
-                uiState.isSelectionMode && uiState.selectedStorageBytes > 0L ->
+                uiState.isSelectionMode && !uiState.isCollectionSelectionMode && uiState.selectedStorageBytes > 0L ->
                     "Frees ${formatStorageSize(uiState.selectedStorageBytes)}"
                 !uiState.isSelectionMode -> uiState.selectedCollection?.let { "${it.gamesCount} games" }
                 else -> null
             }
             val titleText = when {
-                uiState.isSelectionMode -> "${uiState.selectedPackageNames.size} selected"
+                uiState.isSelectionMode -> "${uiState.selectedCount} selected"
                 uiState.selectedCollection != null -> uiState.selectedCollection!!.title
                 else -> "Library"
             }
@@ -558,14 +641,42 @@ fun LibraryScreen(
                 actions = {
                     if (uiState.isSelectionMode) {
                         IconButton(
-                            onClick = { viewModel.onEvent(LibraryUiEvent.SelectAllInstalled) },
+                            onClick = {
+                                if (uiState.isCollectionSelectionMode) {
+                                    viewModel.onEvent(LibraryUiEvent.SelectAllCollections)
+                                } else {
+                                    viewModel.onEvent(LibraryUiEvent.SelectAllInstalled)
+                                }
+                            },
                             modifier = Modifier.padding(end = 4.dp)
                         ) {
                             Icon(Icons.Default.SelectAll, contentDescription = "Select all")
                         }
+                    } else if (uiState.selectedCollection != null && uiState.isAuthenticated) {
+                        IconButton(
+                            onClick = { showDeleteOpenCollectionDialog = true },
+                            enabled = !uiState.isDeletingCollections,
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            if (uiState.isDeletingCollections) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Default.DeleteOutline,
+                                    contentDescription = "Delete collection"
+                                )
+                            }
+                        }
                     }
                 },
-                collapsedEndPadding = if (uiState.isSelectionMode) 56.dp else 16.dp,
+                collapsedEndPadding = if (uiState.isSelectionMode || uiState.selectedCollection != null) {
+                    56.dp
+                } else {
+                    16.dp
+                },
                 scrollBehavior = scrollBehavior
             )
         }
@@ -722,20 +833,66 @@ fun LibraryScreen(
                 ) {
                     val isFiltering = uiState.searchQuery.isNotBlank() || uiState.selectedTags.isNotEmpty()
                     if (uiState.selectedCollection != null) {
-                        GameListContent(
-                            games = uiState.displayedCollectionGames,
-                            isLoading = uiState.isLoading,
-                            emptyMessage = if (isFiltering && uiState.collectionGames.isNotEmpty()) {
-                                "No matching games in this collection."
-                            } else {
-                                "No games in this collection yet."
-                            },
-                            expandedView = uiState.expandedLibraryView,
-                            enableCardRecoloring = uiState.enableLibraryCardRecoloring,
-                            cachedGameThemes = uiState.cachedGameThemes,
-                            listState = collectionGamesListState,
-                            onGameClick = { g -> onGameClick(g.url, g.id, g.title, g.coverUrl) }
-                        )
+                        if (uiState.errorMessage != null && uiState.collectionGames.isEmpty() && !uiState.isLoading) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.errorMessage ?: "Could not load collection games.",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.error,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                    FilledTonalButton(
+                                        onClick = { viewModel.onEvent(LibraryUiEvent.Refresh) }
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                }
+                            }
+                        } else {
+                            val installedById = remember(uiState.installedGames) {
+                                uiState.installedGames.associateBy { it.gameId }
+                            }
+                            GameListContent(
+                                games = uiState.displayedCollectionGames,
+                                isLoading = uiState.isLoading,
+                                emptyMessage = if (isFiltering && uiState.collectionGames.isNotEmpty()) {
+                                    "No matching games in this collection."
+                                } else {
+                                    "No games in this collection yet."
+                                },
+                                expandedView = uiState.expandedLibraryView,
+                                enableCardRecoloring = uiState.enableLibraryCardRecoloring,
+                                cachedGameThemes = uiState.cachedGameThemes,
+                                listState = collectionGamesListState,
+                                bottomContentPadding = 148.dp,
+                                installedGamesById = installedById,
+                                availableUpdates = uiState.availableUpdates,
+                                activeUpdateTasks = uiState.activeUpdateTasks,
+                                checkingUpdateGameIds = uiState.checkingUpdateGameIds,
+                                selectedPackageNames = uiState.selectedPackageNames,
+                                onGameClick = { g -> onGameClick(g.url, g.id, g.title, g.coverUrl) },
+                                onLaunchPackage = onLaunchPackage,
+                                onCheckGameUpdate = { g -> viewModel.onEvent(LibraryUiEvent.CheckGameUpdate(g)) },
+                                onUpdateGame = { g -> viewModel.onEvent(LibraryUiEvent.UpdateGame(g)) },
+                                onInstallTask = { t -> viewModel.onEvent(LibraryUiEvent.InstallUpdateTask(t)) },
+                                onDeleteGame = { g ->
+                                    uninstallBatchSizes = mapOf(g.packageName to g.installedSizeBytes)
+                                    uninstallQueue = listOf(g.packageName)
+                                },
+                                onToggleSelectPackage = { pkg ->
+                                    viewModel.onEvent(LibraryUiEvent.ToggleSelectPackage(pkg))
+                                }
+                            )
+                        }
                     } else {
                         val defaultViewConfig = LocalViewConfiguration.current
                         val pagerViewConfig = remember(defaultViewConfig) {
@@ -850,56 +1007,74 @@ fun LibraryScreen(
                                                     }
                                                 }
                                             } else if (uiState.collections.isEmpty()) {
-                                                Column(
-                                                    modifier = Modifier
+                                                Box(
+                                                    Modifier
                                                         .fillMaxSize()
                                                         .padding(24.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(
-                                                        12.dp,
-                                                        Alignment.CenterVertically
-                                                    )
+                                                    contentAlignment = Alignment.Center
                                                 ) {
                                                     Text(
                                                         text = "No collections yet.",
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
-                                                    FilledTonalButton(
-                                                        onClick = {
-                                                            viewModel.onEvent(
-                                                                LibraryUiEvent.OpenCreateCollectionDialog
-                                                            )
-                                                        }
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Add,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        Text("Create collection")
-                                                    }
                                                 }
                                             } else {
                                                 LazyColumn(
                                                     state = collectionsListState,
-                                                    contentPadding = PaddingValues(16.dp),
+                                                    contentPadding = PaddingValues(
+                                                        start = 16.dp,
+                                                        end = 16.dp,
+                                                        top = 16.dp,
+                                                        bottom = 88.dp
+                                                    ),
                                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                                     modifier = Modifier.fillMaxSize()
                                                 ) {
                                                     items(uiState.collections, key = { it.id }) { collection ->
+                                                        val isSelected = collection.id in uiState.selectedCollectionIds
                                                         Card(
-                                                            onClick = {
-                                                                viewModel.onEvent(
-                                                                    LibraryUiEvent.OpenCollection(collection)
-                                                                )
-                                                            },
                                                             shape = RoundedCornerShape(24.dp),
                                                             colors = CardDefaults.cardColors(
-                                                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                                                containerColor = if (isSelected) {
+                                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                                                }
                                                             ),
-                                                            modifier = Modifier.fillMaxWidth()
+                                                            border = if (isSelected) {
+                                                                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                                            } else {
+                                                                null
+                                                            },
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clip(RoundedCornerShape(24.dp))
+                                                                .combinedClickable(
+                                                                    onClick = {
+                                                                        if (uiState.isCollectionSelectionMode) {
+                                                                            viewModel.onEvent(
+                                                                                LibraryUiEvent.ToggleSelectCollection(
+                                                                                    collection.id
+                                                                                )
+                                                                            )
+                                                                        } else {
+                                                                            viewModel.onEvent(
+                                                                                LibraryUiEvent.OpenCollection(collection)
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                    onLongClick = {
+                                                                        haptics.performHapticFeedback(
+                                                                            HapticFeedbackType.LongPress
+                                                                        )
+                                                                        viewModel.onEvent(
+                                                                            LibraryUiEvent.ToggleSelectCollection(
+                                                                                collection.id
+                                                                            )
+                                                                        )
+                                                                    }
+                                                                )
                                                         ) {
                                                             Row(
                                                                 modifier = Modifier.padding(18.dp),
@@ -920,6 +1095,25 @@ fun LibraryScreen(
                                                                         text = "${collection.gamesCount} games",
                                                                         style = MaterialTheme.typography.bodySmall,
                                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                    )
+                                                                }
+                                                                if (uiState.isCollectionSelectionMode) {
+                                                                    Icon(
+                                                                        imageVector = if (isSelected) {
+                                                                            Icons.Default.CheckCircle
+                                                                        } else {
+                                                                            Icons.Default.RadioButtonUnchecked
+                                                                        },
+                                                                        contentDescription = if (isSelected) {
+                                                                            "Selected"
+                                                                        } else {
+                                                                            "Not selected"
+                                                                        },
+                                                                        tint = if (isSelected) {
+                                                                            MaterialTheme.colorScheme.primary
+                                                                        } else {
+                                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                                        }
                                                                     )
                                                                 }
                                                             }
@@ -962,11 +1156,97 @@ fun LibraryScreen(
     if (uiState.showCreateCollectionDialog) {
         CreateCollectionDialog(
             confirmLabel = "Create",
+            availableGames = uiState.availableGamesForCollection,
             isCreating = uiState.isCreatingCollection,
             errorMessage = uiState.createCollectionError,
             onDismiss = { viewModel.onEvent(LibraryUiEvent.DismissCreateCollectionDialog) },
-            onConfirm = { title, isPrivate ->
-                viewModel.onEvent(LibraryUiEvent.CreateCollection(title, isPrivate))
+            onConfirm = { title, isPrivate, gameIds ->
+                viewModel.onEvent(LibraryUiEvent.CreateCollection(title, isPrivate, gameIds))
+            }
+        )
+    }
+
+    val activeCollection = uiState.selectedCollection
+    if (uiState.showAddGamesSheet && activeCollection != null) {
+        AddGamesToCollectionSheet(
+            collectionTitle = activeCollection.title,
+            availableGames = uiState.availableGamesForCollection,
+            existingGameIds = uiState.collectionGames.map { it.id }.toSet(),
+            isSubmitting = uiState.isAddingGamesToCollection,
+            errorMessage = uiState.addGamesError,
+            onDismiss = { viewModel.onEvent(LibraryUiEvent.DismissAddGamesSheet) },
+            onConfirm = { gameIds ->
+                viewModel.onEvent(LibraryUiEvent.AddGamesToSelectedCollection(gameIds))
+            }
+        )
+    }
+
+    if (showDeleteCollectionsDialog && uiState.isCollectionSelectionMode) {
+        val count = uiState.selectedCollectionIds.size
+        AlertDialog(
+            onDismissRequest = { showDeleteCollectionsDialog = false },
+            icon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+            title = {
+                Text(if (count == 1) "Delete collection?" else "Delete $count collections?")
+            },
+            text = {
+                Text(
+                    "This permanently deletes the selected " +
+                        "${if (count == 1) "collection" else "collections"} from your itch.io account. " +
+                        "Installed games on your device will not be uninstalled."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteCollectionsDialog = false
+                        viewModel.onEvent(LibraryUiEvent.DeleteSelectedCollections)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteCollectionsDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showDeleteOpenCollectionDialog && activeCollection != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteOpenCollectionDialog = false },
+            icon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+            title = { Text("Delete collection?") },
+            text = {
+                Text(
+                    "This permanently deletes \"${activeCollection.title}\" from your itch.io account. " +
+                        "Installed games on your device will not be uninstalled."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteOpenCollectionDialog = false
+                        viewModel.onEvent(LibraryUiEvent.DeleteOpenCollection)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteOpenCollectionDialog = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -1027,7 +1307,19 @@ private fun GameListContent(
     enableCardRecoloring: Boolean = false,
     cachedGameThemes: CachedGameThemes = CachedGameThemes(),
     listState: LazyListState = rememberLazyListState(),
-    onGameClick: (GameSummary) -> Unit
+    bottomContentPadding: Dp = 88.dp,
+    installedGamesById: Map<Long, InstalledGameItem> = emptyMap(),
+    availableUpdates: Map<Long, AvailableGameUpdate> = emptyMap(),
+    activeUpdateTasks: Map<Long, DownloadTaskEntity> = emptyMap(),
+    checkingUpdateGameIds: Set<Long> = emptySet(),
+    selectedPackageNames: Set<String> = emptySet(),
+    onGameClick: (GameSummary) -> Unit,
+    onLaunchPackage: (String) -> Unit = {},
+    onCheckGameUpdate: (InstalledGameItem) -> Unit = {},
+    onUpdateGame: (InstalledGameItem) -> Unit = {},
+    onDeleteGame: (InstalledGameItem) -> Unit = {},
+    onInstallTask: (DownloadTaskEntity) -> Unit = {},
+    onToggleSelectPackage: (String) -> Unit = {}
 ) {
     when {
         isLoading && games.isEmpty() -> {
@@ -1046,67 +1338,100 @@ private fun GameListContent(
         }
         else -> {
             val baseColorScheme = MaterialTheme.colorScheme
+            val isSelectionMode = selectedPackageNames.isNotEmpty()
+            val haptics = LocalHapticFeedback.current
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 16.dp,
+                    bottom = bottomContentPadding
+                ),
                 verticalArrangement = Arrangement.spacedBy(if (expandedView) 14.dp else 12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(games, key = { "${it.id}_${it.url}" }) { game ->
-                    val effectiveTheme = if (enableCardRecoloring) {
-                        cachedGameThemes.resolve(game.id, game.url)
+                    val installed = installedGamesById[game.id]
+                    if (installed != null) {
+                        InstalledGameCard(
+                            game = installed,
+                            hasUpdate = installed.gameId in availableUpdates,
+                            isCheckingUpdate = installed.gameId in checkingUpdateGameIds,
+                            activeTask = activeUpdateTasks[installed.gameId],
+                            isSelected = installed.packageName in selectedPackageNames,
+                            isSelectionMode = isSelectionMode,
+                            expandedView = expandedView,
+                            enableCardRecoloring = enableCardRecoloring,
+                            cachedGameThemes = cachedGameThemes,
+                            baseColorScheme = baseColorScheme,
+                            onGameClick = { onGameClick(game) },
+                            onToggleSelect = onToggleSelectPackage,
+                            onLaunchPackage = onLaunchPackage,
+                            onCheckGameUpdate = onCheckGameUpdate,
+                            onUpdateGame = onUpdateGame,
+                            onDeleteGame = onDeleteGame,
+                            onInstallTask = onInstallTask,
+                            onLongPressHaptic = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                        )
                     } else {
-                        null
-                    }
-                    val cardColorScheme = remember(baseColorScheme, effectiveTheme) {
-                        baseColorScheme.withGamePageTheme(effectiveTheme)
-                    }
-                    MaterialTheme(colorScheme = cardColorScheme) {
-                        Card(
-                            onClick = { onGameClick(game) },
-                            shape = RoundedCornerShape(24.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = cardColorScheme.surfaceContainerLow
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(if (expandedView) 16.dp else 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        val effectiveTheme = if (enableCardRecoloring) {
+                            cachedGameThemes.resolve(game.id, game.url)
+                        } else {
+                            null
+                        }
+                        val cardColorScheme = remember(baseColorScheme, effectiveTheme) {
+                            baseColorScheme.withGamePageTheme(effectiveTheme)
+                        }
+                        MaterialTheme(colorScheme = cardColorScheme) {
+                            Card(
+                                onClick = { onGameClick(game) },
+                                shape = RoundedCornerShape(24.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = cardColorScheme.surfaceContainerLow
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                AsyncImage(
-                                    model = game.coverUrl,
-                                    contentDescription = game.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = if (expandedView) {
-                                        Modifier
-                                            .size(104.dp, 80.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                    } else {
-                                        Modifier
-                                            .size(76.dp, 58.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                    }
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                Row(
+                                    modifier = Modifier.padding(if (expandedView) 16.dp else 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    Text(
-                                        text = game.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = if (expandedView) 2 else 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    AsyncImage(
+                                        model = game.coverUrl,
+                                        contentDescription = game.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = if (expandedView) {
+                                            Modifier
+                                                .size(104.dp, 80.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                        } else {
+                                            Modifier
+                                                .size(76.dp, 58.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                        }
                                     )
-                                    if (game.author.isNotBlank()) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
                                         Text(
-                                            text = game.author,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
+                                            text = game.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = if (expandedView) 2 else 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (game.author.isNotBlank()) {
+                                            Text(
+                                                text = game.author,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1160,70 +1485,111 @@ private fun InstalledGamesList(
         modifier = Modifier.fillMaxSize()
     ) {
         items(games, key = { it.gameId }) { game ->
-            val hasUpdate = game.gameId in availableUpdates
-            val isCheckingUpdate = game.gameId in checkingUpdateGameIds
-            val activeTask = activeUpdateTasks[game.gameId]
-            val isUpdating = activeTask != null && activeTask.status in setOf(
-                "QUEUED",
-                "RESOLVING",
-                "DOWNLOADING",
-                "PAUSED",
-                "UNPACKING",
-                "INSTALLING"
+            InstalledGameCard(
+                game = game,
+                hasUpdate = game.gameId in availableUpdates,
+                isCheckingUpdate = game.gameId in checkingUpdateGameIds,
+                activeTask = activeUpdateTasks[game.gameId],
+                isSelected = game.packageName in selectedPackageNames,
+                isSelectionMode = isSelectionMode,
+                expandedView = expandedView,
+                enableCardRecoloring = enableCardRecoloring,
+                cachedGameThemes = cachedGameThemes,
+                baseColorScheme = baseColorScheme,
+                onGameClick = { onGameClick(game) },
+                onToggleSelect = onToggleSelect,
+                onLaunchPackage = onLaunchPackage,
+                onCheckGameUpdate = onCheckGameUpdate,
+                onUpdateGame = onUpdateGame,
+                onDeleteGame = onDeleteGame,
+                onInstallTask = onInstallTask,
+                onLongPressHaptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
             )
-            val readyApkExists by produceState(
-                initialValue = false,
-                key1 = activeTask?.apkFilePath,
-                key2 = activeTask?.status
-            ) {
-                val path = activeTask?.apkFilePath
-                value = if (activeTask?.status != "COMPLETED" || path.isNullOrBlank()) {
-                    false
+        }
+    }
+}
+
+@Composable
+private fun InstalledGameCard(
+    game: InstalledGameItem,
+    hasUpdate: Boolean,
+    isCheckingUpdate: Boolean,
+    activeTask: DownloadTaskEntity?,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    expandedView: Boolean,
+    enableCardRecoloring: Boolean,
+    cachedGameThemes: CachedGameThemes,
+    baseColorScheme: androidx.compose.material3.ColorScheme,
+    onGameClick: () -> Unit,
+    onToggleSelect: (String) -> Unit,
+    onLaunchPackage: (String) -> Unit,
+    onCheckGameUpdate: (InstalledGameItem) -> Unit,
+    onUpdateGame: (InstalledGameItem) -> Unit,
+    onDeleteGame: (InstalledGameItem) -> Unit,
+    onInstallTask: (DownloadTaskEntity) -> Unit,
+    onLongPressHaptic: () -> Unit
+) {
+    val isUpdating = activeTask != null && activeTask.status in setOf(
+        "QUEUED",
+        "RESOLVING",
+        "DOWNLOADING",
+        "PAUSED",
+        "UNPACKING",
+        "INSTALLING"
+    )
+    val readyApkExists by produceState(
+        initialValue = false,
+        key1 = activeTask?.apkFilePath,
+        key2 = activeTask?.status
+    ) {
+        val path = activeTask?.apkFilePath
+        value = if (activeTask?.status != "COMPLETED" || path.isNullOrBlank()) {
+            false
+        } else {
+            withContext(Dispatchers.IO) { File(path).exists() }
+        }
+    }
+    val effectiveTheme = if (enableCardRecoloring) {
+        game.pageTheme ?: cachedGameThemes.resolve(game.gameId, game.gameUrl)
+    } else {
+        null
+    }
+    val cardColorScheme = remember(baseColorScheme, effectiveTheme) {
+        baseColorScheme.withGamePageTheme(effectiveTheme)
+    }
+    MaterialTheme(colorScheme = if (isSelected) baseColorScheme else cardColorScheme) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isSelected) {
+                    baseColorScheme.secondaryContainer
                 } else {
-                    withContext(Dispatchers.IO) { File(path).exists() }
+                    cardColorScheme.surfaceContainerLow
                 }
-            }
-            val isSelected = game.packageName in selectedPackageNames
-            val effectiveTheme = if (enableCardRecoloring) {
-                game.pageTheme ?: cachedGameThemes.resolve(game.gameId, game.gameUrl)
+            ),
+            border = if (isSelected) {
+                BorderStroke(2.dp, baseColorScheme.primary)
             } else {
                 null
-            }
-            val cardColorScheme = remember(baseColorScheme, effectiveTheme) {
-                baseColorScheme.withGamePageTheme(effectiveTheme)
-            }
-            MaterialTheme(colorScheme = if (isSelected) baseColorScheme else cardColorScheme) {
-                Card(
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) {
-                            baseColorScheme.secondaryContainer
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .combinedClickable(
+                    onClick = {
+                        if (isSelectionMode) {
+                            onToggleSelect(game.packageName)
                         } else {
-                            cardColorScheme.surfaceContainerLow
+                            onGameClick()
                         }
-                    ),
-                    border = if (isSelected) {
-                        BorderStroke(2.dp, baseColorScheme.primary)
-                    } else {
-                        null
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .combinedClickable(
-                            onClick = {
-                                if (isSelectionMode) {
-                                    onToggleSelect(game.packageName)
-                                } else {
-                                    onGameClick(game)
-                                }
-                            },
-                            onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleSelect(game.packageName)
-                            }
-                        )
-                ) {
+                    onLongClick = {
+                        onLongPressHaptic()
+                        onToggleSelect(game.packageName)
+                    }
+                )
+        ) {
                 Column(
                     modifier = Modifier.padding(if (expandedView) 16.dp else 14.dp),
                     verticalArrangement = Arrangement.spacedBy(if (expandedView) 12.dp else 10.dp)
@@ -1495,10 +1861,8 @@ private fun InstalledGamesList(
                     }
                 }
             }
-            }
         }
     }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

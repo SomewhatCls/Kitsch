@@ -92,7 +92,6 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -775,24 +774,41 @@ fun GameDetailScreen(
         }
 
         if (uiState.showCollectionSheet) {
+            val collectionSheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            )
             ModalBottomSheet(
-                onDismissRequest = { viewModel.onEvent(GameDetailUiEvent.DismissCollectionSheet) }
+                onDismissRequest = { viewModel.onEvent(GameDetailUiEvent.DismissCollectionSheet) },
+                sheetState = collectionSheetState,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "Add to Collection",
-                            style = MaterialTheme.typography.titleLargeEmphasized
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Add to collection",
+                                style = MaterialTheme.typography.titleLargeEmphasized
+                            )
+                            if (uiState.isAuthenticated && uiState.collections.isNotEmpty()) {
+                                val count = uiState.collections.size
+                                Text(
+                                    text = if (count == 1) "1 collection" else "$count collections",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         if (uiState.isAuthenticated) {
                             FilledTonalButton(
                                 onClick = {
@@ -811,20 +827,29 @@ fun GameDetailScreen(
                     }
                     when {
                         !uiState.isAuthenticated -> {
-                            Text(
-                                text = "Sign in to use collections.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 8.dp)
-                            )
-                            Button(
-                                onClick = {
-                                    viewModel.onEvent(GameDetailUiEvent.DismissCollectionSheet)
-                                    onNavigateToAuth()
-                                },
-                                modifier = Modifier.padding(top = 4.dp)
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Sign in")
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Sign in to use collections.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = {
+                                            viewModel.onEvent(GameDetailUiEvent.DismissCollectionSheet)
+                                            onNavigateToAuth()
+                                        }
+                                    ) {
+                                        Text("Sign in")
+                                    }
+                                }
                             }
                         }
                         uiState.isLoadingCollections && uiState.collections.isEmpty() -> {
@@ -838,48 +863,114 @@ fun GameDetailScreen(
                             }
                         }
                         uiState.collectionsError != null && uiState.collections.isEmpty() -> {
-                            Text(
-                                text = uiState.collectionsError ?: "Could not load collections.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(top = 8.dp)
-                            )
-                            FilledTonalButton(
-                                onClick = { viewModel.onEvent(GameDetailUiEvent.OpenCollectionSheet) },
-                                modifier = Modifier.padding(top = 4.dp)
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Retry")
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.collectionsError ?: "Could not load collections.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    FilledTonalButton(
+                                        onClick = { viewModel.onEvent(GameDetailUiEvent.OpenCollectionSheet) }
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                }
                             }
                         }
                         uiState.collections.isEmpty() -> {
-                            Text(
-                                text = "No collections yet. Create one to save this game.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 12.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "No collections yet. Tap New to create one and save this game.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
                         }
                         else -> {
-                            uiState.collections.forEach { collection ->
-                                ListItem(
-                                    onClick = {
-                                        viewModel.onEvent(GameDetailUiEvent.AddToCollection(collection.id))
-                                    },
-                                    supportingContent = { Text("${collection.gamesCount} games") },
-                                    trailingContent = {
-                                        Text(
-                                            text = "Add",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val lastIndex = uiState.collections.lastIndex
+                                uiState.collections.forEachIndexed { index, collection ->
+                                    val itemShape = when {
+                                        lastIndex == 0 -> RoundedCornerShape(20.dp)
+                                        index == 0 -> RoundedCornerShape(
+                                            topStart = 20.dp,
+                                            topEnd = 20.dp,
+                                            bottomStart = 6.dp,
+                                            bottomEnd = 6.dp
                                         )
+                                        index == lastIndex -> RoundedCornerShape(
+                                            topStart = 6.dp,
+                                            topEnd = 6.dp,
+                                            bottomStart = 20.dp,
+                                            bottomEnd = 20.dp
+                                        )
+                                        else -> RoundedCornerShape(6.dp)
                                     }
-                                ) {
-                                    Text(collection.title)
+                                    Surface(
+                                        onClick = {
+                                            viewModel.onEvent(GameDetailUiEvent.AddToCollection(collection.id))
+                                        },
+                                        shape = itemShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = collection.title,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (collection.gamesCount == 1) {
+                                                        "1 game"
+                                                    } else {
+                                                        "${collection.gamesCount} games"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = "Add",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(24.dp))
                 }
             }
         }
@@ -889,7 +980,7 @@ fun GameDetailScreen(
                 isCreating = uiState.isCreatingCollection,
                 errorMessage = uiState.createCollectionError,
                 onDismiss = { viewModel.onEvent(GameDetailUiEvent.DismissCreateCollectionDialog) },
-                onConfirm = { title, isPrivate ->
+                onConfirm = { title, isPrivate, _ ->
                     viewModel.onEvent(GameDetailUiEvent.CreateCollectionAndAdd(title, isPrivate))
                 }
             )

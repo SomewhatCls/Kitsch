@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import retrofit2.HttpException
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -287,7 +288,17 @@ class LibraryRepository @Inject constructor(
     suspend fun fetchCollectionGames(collectionId: Long, page: Int = 1): Result<List<GameSummary>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val response = apiService.getCollectionGames(collectionId = collectionId, page = page)
+                val response = try {
+                    apiService.getCollectionGames(collectionId = collectionId, page = page)
+                } catch (e: HttpException) {
+                    if (e.code() == 403) {
+                        error(
+                            "itch.io denied access to this collection's games (missing collection:view permission). " +
+                                "Sign in with an itch.io API key or an updated OAuth scope to view collection contents."
+                        )
+                    }
+                    throw e
+                }
                 if (!response.errors.isNullOrEmpty()) {
                     error(response.errors.joinToString(", "))
                 }
@@ -298,7 +309,8 @@ class LibraryRepository @Inject constructor(
     suspend fun createCollection(
         title: String,
         isPrivate: Boolean = false,
-        gameId: Long? = null
+        gameId: Long? = null,
+        gameIds: List<Long> = emptyList()
     ): Result<CollectionSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanTitle = title.trim()
@@ -306,19 +318,35 @@ class LibraryRepository @Inject constructor(
             require(cleanTitle.length <= MAX_COLLECTION_TITLE_LENGTH) {
                 "Collection name must be $MAX_COLLECTION_TITLE_LENGTH characters or fewer."
             }
+            val validGameIds = buildList {
+                gameId?.takeIf { it > 0L }?.let(::add)
+                gameIds.filter { it > 0L }.forEach(::add)
+            }.distinct()
+            val firstGameId = validGameIds.firstOrNull()
             val response = apiService.createCollection(
                 title = cleanTitle,
                 isPrivate = isPrivate,
-                gameId = gameId?.takeIf { it > 0L }
+                gameId = firstGameId
             )
             if (!response.errors.isNullOrEmpty()) {
                 error(response.errors.joinToString(", "))
             }
             val dto = response.collection ?: error("Collection was not returned by itch.io.")
+            var addedCount = if (firstGameId != null) 1 else 0
+            for (extraGameId in validGameIds.drop(1)) {
+                val addResult = runCatching {
+                    val addResp = apiService.addGameToCollection(
+                        collectionId = dto.id,
+                        gameId = extraGameId
+                    )
+                    if (addResp.errors.isNullOrEmpty()) 1 else 0
+                }.getOrDefault(0)
+                addedCount += addResult
+            }
             CollectionSummary(
                 id = dto.id,
                 title = dto.title.ifBlank { cleanTitle },
-                gamesCount = dto.gamesCount.coerceAtLeast(if (gameId != null && gameId > 0L) 1 else 0)
+                gamesCount = maxOf(dto.gamesCount, addedCount)
             )
         }
     }
@@ -331,6 +359,64 @@ class LibraryRepository @Inject constructor(
                     error(response.errors.joinToString(", "))
                 }
                 Unit
+            }
+        }
+
+    suspend fun addGamesToCollection(collectionId: Long, gameIds: List<Long>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val validIds = gameIds.filter { it > 0L }.distinct()
+                if (validIds.isEmpty()) return@runCatching 0
+                var addedCount = 0
+                var lastError: String? = null
+                for (gameId in validIds) {
+                    runCatching {
+                        val response = apiService.addGameToCollection(
+                            collectionId = collectionId,
+                            gameId = gameId
+                        )
+                        if (!response.errors.isNullOrEmpty()) {
+                            error(response.errors.joinToString(", "))
+                        }
+                    }.onSuccess {
+                        addedCount++
+                    }.onFailure { err ->
+                        lastError = err.message
+                    }
+                }
+                if (addedCount == 0) {
+                    error(lastError ?: "Could not add games to collection.")
+                }
+                addedCount
+            }
+        }
+
+    suspend fun deleteCollections(collectionIds: Set<Long>): Result<Set<Long>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val validIds = collectionIds.filter { it > 0L }
+                if (validIds.isEmpty()) return@runCatching emptySet()
+                val deleted = LinkedHashSet<Long>()
+                var lastError: String? = null
+                for (collectionId in validIds) {
+                    runCatching {
+                        val response = apiService.deleteCollection(collectionId = collectionId)
+                        if (!response.errors.isNullOrEmpty()) {
+                            error(response.errors.joinToString(", "))
+                        }
+                        if (!response.success) {
+                            error("itch.io did not confirm deletion.")
+                        }
+                    }.onSuccess {
+                        deleted.add(collectionId)
+                    }.onFailure { err ->
+                        lastError = err.message
+                    }
+                }
+                if (deleted.isEmpty()) {
+                    error(lastError ?: "Could not delete collection.")
+                }
+                deleted
             }
         }
 
