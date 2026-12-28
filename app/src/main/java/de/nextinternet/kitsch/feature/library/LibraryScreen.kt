@@ -1539,155 +1539,166 @@ private fun InstalledGamesList(
         }
     }
     val hasUpdates = gamesWithUpdates.isNotEmpty()
-    var previousHasUpdates by remember { mutableStateOf(hasUpdates) }
-    LaunchedEffect(hasUpdates) {
-        // When updates appear above the list while the user is at the top, LazyColumn stays
-        // anchored to the previous first item (shifted to index 1–2 by the new section + header).
-        // Smoothly scroll to index 0 so the newly inserted Updates section is immediately visible.
-        if (!previousHasUpdates && hasUpdates && listState.firstVisibleItemIndex <= 2) {
-            listState.animateScrollToItem(0)
-        }
-        previousHasUpdates = hasUpdates
+    var displayedUpdates by remember { mutableStateOf(gamesWithUpdates) }
+    if (gamesWithUpdates.isNotEmpty()) {
+        displayedUpdates = gamesWithUpdates
     }
+    val itemSpacing = if (expandedView) 14.dp else 12.dp
+    val baseTopPadding = 16.dp - itemSpacing
 
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
-        verticalArrangement = Arrangement.spacedBy(if (expandedView) 14.dp else 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = baseTopPadding, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(itemSpacing),
         modifier = Modifier.fillMaxSize()
     ) {
-        if (hasUpdates) {
-            item(key = "updates_section") {
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = baseColorScheme.surfaceContainerHigh,
+        item(key = "updates_section") {
+            AnimatedVisibility(
+                visible = hasUpdates,
+                enter = expandVertically(
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    expandFrom = Alignment.Top
+                ) + fadeIn(animationSpec = tween(200)),
+                exit = shrinkVertically(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    shrinkTowards = Alignment.Top
+                ) + fadeOut(animationSpec = tween(150))
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem()
+                        .padding(top = itemSpacing),
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (expandedView) 12.dp else 10.dp)
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = baseColorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                .animateContentSize(
+                                    animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                )
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (expandedView) 12.dp else 10.dp)
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = baseColorScheme.primaryContainer,
-                                modifier = Modifier.size(34.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.SystemUpdate,
-                                        contentDescription = null,
-                                        tint = baseColorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Updates available",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = baseColorScheme.onSurface
-                                )
-                                val countLabel = if (gamesWithUpdates.size == 1) {
-                                    "1 game"
-                                } else {
-                                    "${gamesWithUpdates.size} games"
-                                }
-                                Text(
-                                    text = countLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = baseColorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (pendingSectionUpdates > 1) {
-                                Button(
-                                    onClick = onUpdateAll,
+                                Surface(
                                     shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    modifier = Modifier.heightIn(min = 36.dp)
+                                    color = baseColorScheme.primaryContainer,
+                                    modifier = Modifier.size(34.dp)
                                 ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.SystemUpdate,
+                                            contentDescription = null,
+                                            tint = baseColorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Update all",
-                                        style = MaterialTheme.typography.labelLarge
+                                        text = "Updates available",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = baseColorScheme.onSurface
+                                    )
+                                    val countLabel = if (displayedUpdates.size == 1) {
+                                        "1 game"
+                                    } else {
+                                        "${displayedUpdates.size} games"
+                                    }
+                                    Text(
+                                        text = countLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = baseColorScheme.onSurfaceVariant
                                     )
                                 }
+                                if (pendingSectionUpdates > 1) {
+                                    Button(
+                                        onClick = onUpdateAll,
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = 36.dp)
+                                    ) {
+                                        Text(
+                                            text = "Update all",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
+                                }
                             }
-                        }
 
-                        gamesWithUpdates.forEach { game ->
-                            key(game.gameId) {
-                                InstalledGameCard(
-                                    game = game,
-                                    hasUpdate = game.gameId in availableUpdates,
-                                    isCheckingUpdate = game.gameId in checkingUpdateGameIds,
-                                    activeTask = activeUpdateTasks[game.gameId],
-                                    isSelected = game.packageName in selectedPackageNames,
-                                    isSelectionMode = isSelectionMode,
-                                    expandedView = expandedView,
-                                    enableCardRecoloring = enableCardRecoloring,
-                                    cachedGameThemes = cachedGameThemes,
-                                    baseColorScheme = baseColorScheme,
-                                    onGameClick = { onGameClick(game) },
-                                    onToggleSelect = onToggleSelect,
-                                    onLaunchPackage = onLaunchPackage,
-                                    onCheckGameUpdate = onCheckGameUpdate,
-                                    onUpdateGame = onUpdateGame,
-                                    onDeleteGame = onDeleteGame,
-                                    onInstallTask = onInstallTask,
-                                    onLongPressHaptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
-                                )
+                            displayedUpdates.forEach { game ->
+                                key(game.gameId) {
+                                    InstalledGameCard(
+                                        game = game,
+                                        hasUpdate = game.gameId in availableUpdates,
+                                        isCheckingUpdate = game.gameId in checkingUpdateGameIds,
+                                        activeTask = activeUpdateTasks[game.gameId],
+                                        isSelected = game.packageName in selectedPackageNames,
+                                        isSelectionMode = isSelectionMode,
+                                        expandedView = expandedView,
+                                        enableCardRecoloring = enableCardRecoloring,
+                                        cachedGameThemes = cachedGameThemes,
+                                        baseColorScheme = baseColorScheme,
+                                        onGameClick = { onGameClick(game) },
+                                        onToggleSelect = onToggleSelect,
+                                        onLaunchPackage = onLaunchPackage,
+                                        onCheckGameUpdate = onCheckGameUpdate,
+                                        onUpdateGame = onUpdateGame,
+                                        onDeleteGame = onDeleteGame,
+                                        onInstallTask = onInstallTask,
+                                        onLongPressHaptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            if (otherGames.isNotEmpty()) {
-                item(key = "installed_section_header") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
-                            .animateItem(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        HorizontalDivider(
-                            color = baseColorScheme.outlineVariant.copy(alpha = 0.6f)
-                        )
-                        Row(
+                    if (otherGames.isNotEmpty()) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Installed",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = baseColorScheme.onSurfaceVariant
+                            HorizontalDivider(
+                                color = baseColorScheme.outlineVariant.copy(alpha = 0.6f)
                             )
-                            Surface(
-                                shape = CircleShape,
-                                color = baseColorScheme.surfaceContainerHigh
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = otherGames.size.toString(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = baseColorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    text = "Installed",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = baseColorScheme.onSurfaceVariant
                                 )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = baseColorScheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = otherGames.size.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = baseColorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
