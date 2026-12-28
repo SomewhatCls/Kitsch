@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -105,6 +106,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -137,6 +139,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -166,6 +169,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -494,9 +498,13 @@ fun LibraryScreen(
                     Column(
                         horizontalAlignment = Alignment.End
                     ) {
+                        val isUpdatesSectionScrolledOff by remember(installedListState) {
+                            derivedStateOf { installedListState.firstVisibleItemIndex > 0 }
+                        }
                         val showUpdateAllFab = pendingUpdateCount > 0 &&
                             uiState.selectedCollection == null &&
-                            uiState.selectedTab == LibraryTab.INSTALLED
+                            uiState.selectedTab == LibraryTab.INSTALLED &&
+                            isUpdatesSectionScrolledOff
                         AnimatedVisibility(
                             visible = showUpdateAllFab,
                             enter = fadeIn(tween(180)) +
@@ -979,6 +987,9 @@ fun LibraryScreen(
                                                 },
                                                 onUpdateGame = { g ->
                                                     viewModel.onEvent(LibraryUiEvent.UpdateGame(g))
+                                                },
+                                                onUpdateAll = {
+                                                    viewModel.onEvent(LibraryUiEvent.UpdateAll)
                                                 },
                                                 onDeleteGame = { g ->
                                                     uninstallBatchSizes = mapOf(
@@ -1497,6 +1508,7 @@ private fun InstalledGamesList(
     onLaunchPackage: (String) -> Unit,
     onCheckGameUpdate: (InstalledGameItem) -> Unit,
     onUpdateGame: (InstalledGameItem) -> Unit,
+    onUpdateAll: () -> Unit,
     onDeleteGame: (InstalledGameItem) -> Unit,
     onInstallTask: (DownloadTaskEntity) -> Unit
 ) {
@@ -1514,6 +1526,29 @@ private fun InstalledGamesList(
     val isSelectionMode = selectedPackageNames.isNotEmpty()
     val haptics = LocalHapticFeedback.current
     val baseColorScheme = MaterialTheme.colorScheme
+    val (gamesWithUpdates, otherGames) = remember(games, availableUpdates, activeUpdateTasks) {
+        games.partition { game ->
+            game.gameId in availableUpdates || game.gameId in activeUpdateTasks
+        }
+    }
+    val pendingSectionUpdates = remember(gamesWithUpdates, availableUpdates, activeUpdateTasks) {
+        gamesWithUpdates.count { game ->
+            if (game.gameId !in availableUpdates) return@count false
+            val task = activeUpdateTasks[game.gameId]
+            task == null || task.status == "COMPLETED"
+        }
+    }
+    val hasUpdates = gamesWithUpdates.isNotEmpty()
+    var previousHasUpdates by remember { mutableStateOf(hasUpdates) }
+    LaunchedEffect(hasUpdates) {
+        // When updates appear above the list while the user is at the top, LazyColumn stays
+        // anchored to the previous first item (shifted to index 1–2 by the new section + header).
+        // Smoothly scroll to index 0 so the newly inserted Updates section is immediately visible.
+        if (!previousHasUpdates && hasUpdates && listState.firstVisibleItemIndex <= 2) {
+            listState.animateScrollToItem(0)
+        }
+        previousHasUpdates = hasUpdates
+    }
 
     LazyColumn(
         state = listState,
@@ -1521,27 +1556,168 @@ private fun InstalledGamesList(
         verticalArrangement = Arrangement.spacedBy(if (expandedView) 14.dp else 12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(games, key = { it.gameId }) { game ->
-            InstalledGameCard(
-                game = game,
-                hasUpdate = game.gameId in availableUpdates,
-                isCheckingUpdate = game.gameId in checkingUpdateGameIds,
-                activeTask = activeUpdateTasks[game.gameId],
-                isSelected = game.packageName in selectedPackageNames,
-                isSelectionMode = isSelectionMode,
-                expandedView = expandedView,
-                enableCardRecoloring = enableCardRecoloring,
-                cachedGameThemes = cachedGameThemes,
-                baseColorScheme = baseColorScheme,
-                onGameClick = { onGameClick(game) },
-                onToggleSelect = onToggleSelect,
-                onLaunchPackage = onLaunchPackage,
-                onCheckGameUpdate = onCheckGameUpdate,
-                onUpdateGame = onUpdateGame,
-                onDeleteGame = onDeleteGame,
-                onInstallTask = onInstallTask,
-                onLongPressHaptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
-            )
+        if (hasUpdates) {
+            item(key = "updates_section") {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = baseColorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (expandedView) 12.dp else 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = baseColorScheme.primaryContainer,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = baseColorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Updates available",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = baseColorScheme.onSurface
+                                )
+                                val countLabel = if (gamesWithUpdates.size == 1) {
+                                    "1 game"
+                                } else {
+                                    "${gamesWithUpdates.size} games"
+                                }
+                                Text(
+                                    text = countLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = baseColorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (pendingSectionUpdates > 1) {
+                                Button(
+                                    onClick = onUpdateAll,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 36.dp)
+                                ) {
+                                    Text(
+                                        text = "Update all",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+                        }
+
+                        gamesWithUpdates.forEach { game ->
+                            key(game.gameId) {
+                                InstalledGameCard(
+                                    game = game,
+                                    hasUpdate = game.gameId in availableUpdates,
+                                    isCheckingUpdate = game.gameId in checkingUpdateGameIds,
+                                    activeTask = activeUpdateTasks[game.gameId],
+                                    isSelected = game.packageName in selectedPackageNames,
+                                    isSelectionMode = isSelectionMode,
+                                    expandedView = expandedView,
+                                    enableCardRecoloring = enableCardRecoloring,
+                                    cachedGameThemes = cachedGameThemes,
+                                    baseColorScheme = baseColorScheme,
+                                    onGameClick = { onGameClick(game) },
+                                    onToggleSelect = onToggleSelect,
+                                    onLaunchPackage = onLaunchPackage,
+                                    onCheckGameUpdate = onCheckGameUpdate,
+                                    onUpdateGame = onUpdateGame,
+                                    onDeleteGame = onDeleteGame,
+                                    onInstallTask = onInstallTask,
+                                    onLongPressHaptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (otherGames.isNotEmpty()) {
+                item(key = "installed_section_header") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .animateItem(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(
+                            color = baseColorScheme.outlineVariant.copy(alpha = 0.6f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Installed",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = baseColorScheme.onSurfaceVariant
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = baseColorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = otherGames.size.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = baseColorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        items(otherGames, key = { it.gameId }) { game ->
+            Box(modifier = Modifier.animateItem()) {
+                InstalledGameCard(
+                    game = game,
+                    hasUpdate = game.gameId in availableUpdates,
+                    isCheckingUpdate = game.gameId in checkingUpdateGameIds,
+                    activeTask = activeUpdateTasks[game.gameId],
+                    isSelected = game.packageName in selectedPackageNames,
+                    isSelectionMode = isSelectionMode,
+                    expandedView = expandedView,
+                    enableCardRecoloring = enableCardRecoloring,
+                    cachedGameThemes = cachedGameThemes,
+                    baseColorScheme = baseColorScheme,
+                    onGameClick = { onGameClick(game) },
+                    onToggleSelect = onToggleSelect,
+                    onLaunchPackage = onLaunchPackage,
+                    onCheckGameUpdate = onCheckGameUpdate,
+                    onUpdateGame = onUpdateGame,
+                    onDeleteGame = onDeleteGame,
+                    onInstallTask = onInstallTask,
+                    onLongPressHaptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                )
+            }
         }
     }
 }
