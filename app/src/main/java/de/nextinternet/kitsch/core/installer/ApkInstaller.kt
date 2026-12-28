@@ -280,6 +280,10 @@ class ApkInstaller @Inject constructor(
                 metadata?.packageName?.let { setAppPackageName(it) }
             }
             setSize(apkFile.length())
+            setInstallReason(PackageManager.INSTALL_REASON_USER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
         }
         val sessionId = packageInstaller.createSession(params)
         queueMutex.withLock {
