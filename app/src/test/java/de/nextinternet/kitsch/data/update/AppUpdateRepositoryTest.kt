@@ -145,6 +145,22 @@ class AppUpdateRepositoryTest {
     }
 
     @Test
+    fun `403 IP block response reports access blocked instead of rate limit`() = runBlocking {
+        releaseResponseCode = 403
+        releaseResponseBody = "<html><body>Access denied</body></html>"
+        val repo = createRepository(currentVersion = "1.0.0")
+
+        repo.checkForUpdatesManually()
+
+        val state = withTimeout(5.seconds) {
+            repo.state.first { it is AppUpdateState.Error }
+        } as AppUpdateState.Error
+
+        assertTrue(state.message.contains("VPN", ignoreCase = true))
+        assertFalse(state.message.contains("rate limit", ignoreCase = true))
+    }
+
+    @Test
     fun `startup check suppresses dialog when version was skipped`() = runBlocking {
         val repo = createRepository(
             currentVersion = "1.0.0",

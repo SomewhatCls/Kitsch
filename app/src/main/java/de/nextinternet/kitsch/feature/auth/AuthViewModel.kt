@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.nextinternet.kitsch.core.database.GameDetailDao
 import de.nextinternet.kitsch.core.installer.ApkInstaller
+import de.nextinternet.kitsch.core.network.ItchHttpException
 import de.nextinternet.kitsch.data.api.ItchUserDto
 import de.nextinternet.kitsch.data.auth.AuthRepository
 import de.nextinternet.kitsch.data.repository.LibraryBackupManager
@@ -325,16 +326,17 @@ class AuthViewModel @Inject constructor(
                     }
                 }
                 .onFailure { error ->
+                    val isHttpError = error is ItchHttpException
                     _uiState.update { state ->
                         val hasCached = state.user != null
                         state.copy(
                             isLoading = false,
-                            isProfileOffline = hasCached,
-                            errorMessage = if (hasCached) null else error.message,
-                            snackbarMessage = if (hasCached && isManual) {
-                                "Offline · Unable to refresh profile"
-                            } else {
-                                state.snackbarMessage
+                            isProfileOffline = hasCached && !isHttpError,
+                            errorMessage = if (hasCached && !isHttpError) null else error.message,
+                            snackbarMessage = when {
+                                isHttpError && isManual -> error.message
+                                hasCached && isManual -> "Offline · Unable to refresh profile"
+                                else -> state.snackbarMessage
                             }
                         )
                     }

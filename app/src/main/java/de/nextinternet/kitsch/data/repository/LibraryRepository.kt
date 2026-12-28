@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import de.nextinternet.kitsch.core.database.GameDetailDao
 import de.nextinternet.kitsch.core.database.InstalledGameDao
+import de.nextinternet.kitsch.core.network.ItchHttpException
+import de.nextinternet.kitsch.core.network.runItchApiCatching
 import de.nextinternet.kitsch.data.api.ItchApiService
 import de.nextinternet.kitsch.data.api.ItchGameDto
 import de.nextinternet.kitsch.data.scraper.RssCatalogParser
@@ -25,7 +27,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import retrofit2.HttpException
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -222,7 +223,7 @@ class LibraryRepository @Inject constructor(
     }
 
     suspend fun fetchOwnedGames(page: Int = 1): Result<List<OwnedGameItem>> = withContext(Dispatchers.IO) {
-        runCatching {
+        runItchApiCatching {
             val response = apiService.getOwnedKeys(page = page)
             if (!response.errors.isNullOrEmpty()) {
                 error(response.errors.joinToString(", "))
@@ -270,7 +271,7 @@ class LibraryRepository @Inject constructor(
     fun getCachedDownloadKeyId(gameId: Long): Long? = ownedKeyByGameId[gameId]
 
     suspend fun fetchCollections(): Result<List<CollectionSummary>> = withContext(Dispatchers.IO) {
-        runCatching {
+        runItchApiCatching {
             val response = apiService.getCollections()
             if (!response.errors.isNullOrEmpty()) {
                 error(response.errors.joinToString(", "))
@@ -287,18 +288,11 @@ class LibraryRepository @Inject constructor(
 
     suspend fun fetchCollectionGames(collectionId: Long, page: Int = 1): Result<List<GameSummary>> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val response = try {
-                    apiService.getCollectionGames(collectionId = collectionId, page = page)
-                } catch (e: HttpException) {
-                    if (e.code() == 403) {
-                        error(
-                            "Couldn't view games in this collection (missing permission). " +
-                                "Sign out and sign back in to refresh your itch.io permissions."
-                        )
-                    }
-                    throw e
-                }
+            runItchApiCatching(
+                permission403Message = "Couldn't view games in this collection (missing permission). " +
+                    "Sign out and sign back in to refresh your itch.io permissions."
+            ) {
+                val response = apiService.getCollectionGames(collectionId = collectionId, page = page)
                 if (!response.errors.isNullOrEmpty()) {
                     error(response.errors.joinToString(", "))
                 }
@@ -312,7 +306,7 @@ class LibraryRepository @Inject constructor(
         gameId: Long? = null,
         gameIds: List<Long> = emptyList()
     ): Result<CollectionSummary> = withContext(Dispatchers.IO) {
-        runCatching {
+        runItchApiCatching {
             val cleanTitle = title.trim()
             require(cleanTitle.isNotEmpty()) { "Collection name cannot be empty." }
             require(cleanTitle.length <= MAX_COLLECTION_TITLE_LENGTH) {
@@ -353,7 +347,7 @@ class LibraryRepository @Inject constructor(
 
     suspend fun addGameToCollection(collectionId: Long, gameId: Long): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runItchApiCatching {
                 val response = apiService.addGameToCollection(collectionId = collectionId, gameId = gameId)
                 if (!response.errors.isNullOrEmpty()) {
                     error(response.errors.joinToString(", "))
@@ -364,13 +358,13 @@ class LibraryRepository @Inject constructor(
 
     suspend fun addGamesToCollection(collectionId: Long, gameIds: List<Long>): Result<Int> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runItchApiCatching {
                 val validIds = gameIds.filter { it > 0L }.distinct()
-                if (validIds.isEmpty()) return@runCatching 0
+                if (validIds.isEmpty()) return@runItchApiCatching 0
                 var addedCount = 0
-                var lastError: String? = null
+                var lastError: Throwable? = null
                 for (gameId in validIds) {
-                    runCatching {
+                    runItchApiCatching {
                         val response = apiService.addGameToCollection(
                             collectionId = collectionId,
                             gameId = gameId
@@ -381,11 +375,12 @@ class LibraryRepository @Inject constructor(
                     }.onSuccess {
                         addedCount++
                     }.onFailure { err ->
-                        lastError = err.message
+                        lastError = err
+                        if ((err as? ItchHttpException)?.shouldAbortBatch == true) throw err
                     }
                 }
                 if (addedCount == 0) {
-                    error(lastError ?: "Could not add games to collection.")
+                    throw lastError ?: IllegalStateException("Could not add games to collection.")
                 }
                 addedCount
             }
@@ -393,13 +388,13 @@ class LibraryRepository @Inject constructor(
 
     suspend fun deleteCollections(collectionIds: Set<Long>): Result<Set<Long>> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runItchApiCatching {
                 val validIds = collectionIds.filter { it > 0L }
-                if (validIds.isEmpty()) return@runCatching emptySet()
+                if (validIds.isEmpty()) return@runItchApiCatching emptySet()
                 val deleted = LinkedHashSet<Long>()
-                var lastError: String? = null
+                var lastError: Throwable? = null
                 for (collectionId in validIds) {
-                    runCatching {
+                    runItchApiCatching {
                         val response = apiService.deleteCollection(collectionId = collectionId)
                         if (!response.errors.isNullOrEmpty()) {
                             error(response.errors.joinToString(", "))
@@ -410,11 +405,12 @@ class LibraryRepository @Inject constructor(
                     }.onSuccess {
                         deleted.add(collectionId)
                     }.onFailure { err ->
-                        lastError = err.message
+                        lastError = err
+                        if ((err as? ItchHttpException)?.shouldAbortBatch == true) throw err
                     }
                 }
                 if (deleted.isEmpty()) {
-                    error(lastError ?: "Could not delete collection.")
+                    throw lastError ?: IllegalStateException("Could not delete collection.")
                 }
                 deleted
             }
@@ -422,7 +418,7 @@ class LibraryRepository @Inject constructor(
 
     suspend fun fetchAndroidUploads(gameId: Long, downloadKeyId: Long? = null): Result<List<GameUpload>> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runItchApiCatching {
                 val response = apiService.getGameUploads(gameId = gameId, downloadKeyId = downloadKeyId)
                 if (!response.errors.isNullOrEmpty()) {
                     error(response.errors.joinToString(", "))
@@ -434,53 +430,84 @@ class LibraryRepository @Inject constructor(
     suspend fun checkForGameUpdate(
         installed: InstalledGameItem,
         isAuthenticated: Boolean
-    ): AvailableGameUpdate? = withContext(Dispatchers.IO) {
+    ): Result<AvailableGameUpdate?> = withContext(Dispatchers.IO) {
+        var uploadsFailure: Throwable? = null
         if (isAuthenticated && installed.gameId > 0L) {
             val downloadKeyId = getCachedDownloadKeyId(installed.gameId)
-            val uploads = fetchAndroidUploads(
+            val uploadsResult = fetchAndroidUploads(
                 gameId = installed.gameId,
                 downloadKeyId = downloadKeyId
-            ).getOrNull()
-            if (uploads != null) {
+            )
+            if (uploadsResult.isSuccess) {
                 val updateUpload = uploadResolver.findUpdateUpload(
-                    androidUploads = uploads,
+                    androidUploads = uploadsResult.getOrThrow(),
                     installedUploadId = installed.uploadId,
                     installedBuildId = installed.buildId
                 )
-                return@withContext if (updateUpload != null) {
-                    AvailableGameUpdate(
-                        gameId = installed.gameId,
-                        upload = updateUpload,
-                        downloadKeyId = downloadKeyId
-                    )
-                } else {
-                    null
-                }
+                return@withContext Result.success(
+                    if (updateUpload != null) {
+                        AvailableGameUpdate(
+                            gameId = installed.gameId,
+                            upload = updateUpload,
+                            downloadKeyId = downloadKeyId
+                        )
+                    } else {
+                        null
+                    }
+                )
+            }
+            uploadsFailure = uploadsResult.exceptionOrNull()
+            if ((uploadsFailure as? ItchHttpException)?.shouldAbortBatch == true) {
+                return@withContext Result.failure(uploadsFailure)
             }
         }
 
-        val wharfHasUpdate = checkWharfUpdate(installed)
-        if (wharfHasUpdate) {
-            AvailableGameUpdate(
-                gameId = installed.gameId,
-                upload = null,
-                downloadKeyId = null
-            )
-        } else {
-            null
+        val wharfResult = checkWharfUpdateResult(installed)
+        if (wharfResult == null) {
+            // No Wharf metadata available; if the authenticated uploads check failed, surface that error
+            // instead of falsely claiming the game is up to date.
+            return@withContext if (uploadsFailure != null) {
+                Result.failure(uploadsFailure)
+            } else {
+                Result.success(null)
+            }
         }
+        wharfResult.fold(
+            onSuccess = { hasUpdate ->
+                Result.success(
+                    if (hasUpdate) {
+                        AvailableGameUpdate(
+                            gameId = installed.gameId,
+                            upload = null,
+                            downloadKeyId = null
+                        )
+                    } else {
+                        null
+                    }
+                )
+            },
+            onFailure = { wharfError ->
+                val error = if ((wharfError as? ItchHttpException)?.shouldAbortBatch == true) {
+                    wharfError
+                } else {
+                    uploadsFailure ?: wharfError
+                }
+                Result.failure(error)
+            }
+        )
     }
 
-    suspend fun checkWharfUpdate(installed: InstalledGameItem): Boolean = withContext(Dispatchers.IO) {
-        val channel = installed.channelName ?: return@withContext false
-        val target = extractWharfTarget(installed.gameUrl) ?: return@withContext false
-        val installedBuildId = installed.buildId ?: return@withContext false
-        runCatching {
-            val response = apiService.getWharfLatest(target = target, channelName = channel)
-            val latestLong = response.latest?.trim()?.toLongOrNull() ?: return@runCatching false
-            latestLong > installedBuildId
-        }.getOrDefault(false)
-    }
+    private suspend fun checkWharfUpdateResult(installed: InstalledGameItem): Result<Boolean>? =
+        withContext(Dispatchers.IO) {
+            val channel = installed.channelName ?: return@withContext null
+            val target = extractWharfTarget(installed.gameUrl) ?: return@withContext null
+            val installedBuildId = installed.buildId ?: return@withContext null
+            runItchApiCatching {
+                val response = apiService.getWharfLatest(target = target, channelName = channel)
+                val latestLong = response.latest?.trim()?.toLongOrNull() ?: return@runItchApiCatching false
+                latestLong > installedBuildId
+            }
+        }
 
     fun isPackageInstalled(packageName: String): Boolean {
         return try {

@@ -6,6 +6,7 @@ import de.nextinternet.kitsch.core.database.DownloadTaskEntity
 import de.nextinternet.kitsch.core.installer.ApkInstaller
 import de.nextinternet.kitsch.core.installer.InstallEventBus
 import de.nextinternet.kitsch.core.installer.InstallOutcome
+import de.nextinternet.kitsch.core.network.ItchHttpException
 import de.nextinternet.kitsch.data.auth.EncryptedAuthTokenStore
 import de.nextinternet.kitsch.data.repository.ActiveDownloadSnapshot
 import de.nextinternet.kitsch.data.repository.ApkDownloadWorker
@@ -357,9 +358,13 @@ class GameDetailViewModel @Inject constructor(
             if (isAuthed && detail.gameId > 0L) {
                 libraryRepository.ensureOwnedKeysLoaded()
                 val downloadKeyId = libraryRepository.getCachedDownloadKeyId(detail.gameId)
-                cachedUploads = libraryRepository
+                val uploadsResult = libraryRepository
                     .fetchAndroidUploads(gameId = detail.gameId, downloadKeyId = downloadKeyId)
-                    .getOrDefault(emptyList())
+                cachedUploads = uploadsResult.getOrDefault(emptyList())
+                val failure = uploadsResult.exceptionOrNull()
+                if ((failure as? ItchHttpException)?.shouldAbortBatch == true) {
+                    _uiState.update { it.copy(snackbarMessage = failure.message) }
+                }
             } else {
                 cachedUploads = emptyList()
             }

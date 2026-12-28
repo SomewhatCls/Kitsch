@@ -333,8 +333,19 @@ class AppUpdateRepository internal constructor(
                     // No published releases on GitHub yet
                     return@runCatching null
                 }
-                if (response.code == 403 || response.code == 429) {
+                if (response.code == 429) {
                     error("GitHub rate limit reached. Try again later.")
+                }
+                if (response.code == 403) {
+                    val remaining = response.header("X-RateLimit-Remaining")
+                    val errorBody = runCatching { response.body.string() }.getOrDefault("")
+                    if (remaining == "0" || errorBody.contains("rate limit", ignoreCase = true)) {
+                        error("GitHub rate limit reached. Try again later.")
+                    }
+                    error(
+                        "Access blocked by GitHub (HTTP 403). Your IP or VPN connection may be " +
+                            "blocked — try switching servers or disabling your VPN."
+                    )
                 }
                 if (!response.isSuccessful) {
                     error("Could not reach GitHub (HTTP ${response.code}).")

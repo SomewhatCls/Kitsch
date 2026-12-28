@@ -1,5 +1,6 @@
 package de.nextinternet.kitsch.data.repository
 
+import de.nextinternet.kitsch.core.network.ItchHttpErrors
 import de.nextinternet.kitsch.data.api.ItchApiService
 import de.nextinternet.kitsch.data.auth.EncryptedAuthTokenStore
 import de.nextinternet.kitsch.data.scraper.RssCatalogParser
@@ -91,7 +92,7 @@ class CatalogRepository @Inject constructor(
             .build()
         return okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                error("Failed to fetch catalog (HTTP ${response.code})")
+                throw ItchHttpErrors.mapOkHttpResponseError(response, "Failed to fetch catalog")
             }
             val body = response.body.string()
             rssCatalogParser.parseFeed(body)
@@ -205,7 +206,7 @@ class CatalogRepository @Inject constructor(
             .build()
         return okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                error("Search failed (HTTP ${response.code})")
+                throw ItchHttpErrors.mapOkHttpResponseError(response, "Search failed")
             }
             val html = response.body.string()
             parseHtmlSearchCards(html = html, allowNsfw = allowNsfw, assumeAndroid = true)

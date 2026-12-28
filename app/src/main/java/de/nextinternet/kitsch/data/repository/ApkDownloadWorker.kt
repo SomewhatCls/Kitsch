@@ -11,6 +11,7 @@ import de.nextinternet.kitsch.core.database.DownloadTaskDao
 import de.nextinternet.kitsch.core.installer.ApkArchiveExtractor
 import de.nextinternet.kitsch.core.installer.ApkExtractionResult
 import de.nextinternet.kitsch.core.installer.ApkInstaller
+import de.nextinternet.kitsch.core.network.ItchHttpErrors
 import de.nextinternet.kitsch.core.notifications.AppForegroundTracker
 import de.nextinternet.kitsch.core.notifications.DownloadNotificationManager
 import de.nextinternet.kitsch.data.api.DownloadUrlResponse
@@ -506,7 +507,7 @@ class ApkDownloadWorker @AssistedInject constructor(
         requestedRangeOffset: Long = 0L
     ): DownloadOutcome {
         if (!response.isSuccessful) {
-            error("Download failed (HTTP ${response.code})")
+            throw ItchHttpErrors.mapOkHttpResponseError(response, "Download failed")
         }
         val contentType = response.header("Content-Type").orEmpty()
         if (contentType.contains("application/json", ignoreCase = true)) {

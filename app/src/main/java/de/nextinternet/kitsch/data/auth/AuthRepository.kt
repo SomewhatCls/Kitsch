@@ -2,6 +2,7 @@ package de.nextinternet.kitsch.data.auth
 
 import android.net.Uri
 import de.nextinternet.kitsch.BuildConfig
+import de.nextinternet.kitsch.core.network.runItchApiCatching
 import de.nextinternet.kitsch.data.api.ItchApiService
 import de.nextinternet.kitsch.data.api.ItchUserDto
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +116,7 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    suspend fun fetchProfile(): Result<ItchUserDto> = runCatching {
+    suspend fun fetchProfile(): Result<ItchUserDto> = runItchApiCatching {
         val response = apiService.getProfile()
         val user = response.user ?: error(response.errors?.joinToString(", ") ?: "Unable to load itch.io profile")
         if (user.resolvedAvatarUrl.isNullOrBlank() && user.username.isNotBlank()) {

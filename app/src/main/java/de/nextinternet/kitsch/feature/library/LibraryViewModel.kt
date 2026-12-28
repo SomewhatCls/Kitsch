@@ -6,6 +6,7 @@ import de.nextinternet.kitsch.core.database.DownloadTaskEntity
 import de.nextinternet.kitsch.core.installer.ApkInstaller
 import de.nextinternet.kitsch.core.installer.InstallEventBus
 import de.nextinternet.kitsch.core.installer.InstallOutcome
+import de.nextinternet.kitsch.core.network.ItchHttpException
 import de.nextinternet.kitsch.data.auth.EncryptedAuthTokenStore
 import de.nextinternet.kitsch.data.repository.AvailableGameUpdate
 import de.nextinternet.kitsch.data.repository.CachedGameTags
@@ -883,24 +884,51 @@ class LibraryViewModel @Inject constructor(
                 )
             }
             var foundCount = 0
+            var failedCount = 0
+            var firstError: Throwable? = null
             try {
                 for (game in installed) {
-                    val update = libraryRepository.checkForGameUpdate(game, isAuthenticated = isAuthed)
-                    if (update != null) foundCount++
-                    _uiState.update { state ->
-                        val nextUpdates = if (update != null) {
-                            state.availableUpdates + (game.gameId to update)
-                        } else {
-                            state.availableUpdates - game.gameId
+                    val result = libraryRepository.checkForGameUpdate(game, isAuthenticated = isAuthed)
+                    result.onSuccess { update ->
+                        if (update != null) foundCount++
+                        _uiState.update { state ->
+                            val nextUpdates = if (update != null) {
+                                state.availableUpdates + (game.gameId to update)
+                            } else {
+                                state.availableUpdates - game.gameId
+                            }
+                            state.copy(
+                                checkingUpdateGameIds = state.checkingUpdateGameIds - game.gameId,
+                                availableUpdates = nextUpdates
+                            )
                         }
-                        state.copy(
-                            checkingUpdateGameIds = state.checkingUpdateGameIds - game.gameId,
-                            availableUpdates = nextUpdates
-                        )
+                    }.onFailure { error ->
+                        failedCount++
+                        val isBatchAbort = (error as? ItchHttpException)?.shouldAbortBatch == true
+                        if (firstError == null || isBatchAbort) {
+                            firstError = error
+                        }
+                        _uiState.update { state ->
+                            state.copy(
+                                checkingUpdateGameIds = state.checkingUpdateGameIds - game.gameId
+                            )
+                        }
+                    }
+                    if ((result.exceptionOrNull() as? ItchHttpException)?.shouldAbortBatch == true) {
+                        break
                     }
                 }
+                val abortError = firstError?.takeIf { (it as? ItchHttpException)?.shouldAbortBatch == true }
                 val message = when {
                     installed.isEmpty() -> null
+                    abortError != null -> abortError.message
+                    failedCount > 0 && foundCount == 0 -> {
+                        firstError?.message ?: "Couldn't check for updates. Check your connection and try again."
+                    }
+                    failedCount > 0 -> {
+                        val noun = if (foundCount == 1) "update" else "updates"
+                        "$foundCount $noun available ($failedCount couldn't be checked)"
+                    }
                     foundCount == 0 -> "All games are up to date"
                     foundCount == 1 -> "1 update available"
                     else -> "$foundCount updates available"
@@ -922,7 +950,7 @@ class LibraryViewModel @Inject constructor(
         if (game.gameId in _uiState.value.checkingUpdateGameIds) return
         viewModelScope.launch {
             _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds + game.gameId) }
-            val update = try {
+            val result = try {
                 libraryRepository.checkForGameUpdate(
                     installed = game,
                     isAuthenticated = _uiState.value.isAuthenticated
@@ -930,21 +958,29 @@ class LibraryViewModel @Inject constructor(
             } finally {
                 _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds - game.gameId) }
             }
-            _uiState.update { state ->
-                val nextUpdates = if (update != null) {
-                    state.availableUpdates + (game.gameId to update)
-                } else {
-                    state.availableUpdates - game.gameId
+            result.onSuccess { update ->
+                _uiState.update { state ->
+                    val nextUpdates = if (update != null) {
+                        state.availableUpdates + (game.gameId to update)
+                    } else {
+                        state.availableUpdates - game.gameId
+                    }
+                    val message = if (update != null) {
+                        "Update available for ${game.title}"
+                    } else {
+                        "${game.title} is up to date"
+                    }
+                    state.copy(
+                        availableUpdates = nextUpdates,
+                        snackbarMessage = message
+                    )
                 }
-                val message = if (update != null) {
-                    "Update available for ${game.title}"
-                } else {
-                    "${game.title} is up to date"
+            }.onFailure { error ->
+                _uiState.update { state ->
+                    state.copy(
+                        snackbarMessage = error.message ?: "Couldn't check for updates for ${game.title}"
+                    )
                 }
-                state.copy(
-                    availableUpdates = nextUpdates,
-                    snackbarMessage = message
-                )
             }
         }
     }

@@ -1,6 +1,7 @@
 package de.nextinternet.kitsch.data.repository
 
 import de.nextinternet.kitsch.core.database.GameDetailDao
+import de.nextinternet.kitsch.core.network.ItchHttpErrors
 import de.nextinternet.kitsch.core.database.GameDetailEntity
 import de.nextinternet.kitsch.core.database.InstalledGameDao
 import de.nextinternet.kitsch.data.scraper.GameDetailHtmlParser
@@ -53,7 +54,7 @@ class GameDetailRepository @Inject constructor(
                 .build()
             val html = okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    error("Unable to load game page (HTTP ${response.code})")
+                    throw ItchHttpErrors.mapOkHttpResponseError(response, "Unable to load game page")
                 }
                 response.body.string()
             }
