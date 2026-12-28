@@ -12,6 +12,7 @@ import de.nextinternet.kitsch.core.installer.ApkArchiveExtractor
 import de.nextinternet.kitsch.core.installer.ApkExtractionResult
 import de.nextinternet.kitsch.core.installer.ApkInstaller
 import de.nextinternet.kitsch.core.network.ItchHttpErrors
+import de.nextinternet.kitsch.core.network.ItchHttpException
 import de.nextinternet.kitsch.core.notifications.AppForegroundTracker
 import de.nextinternet.kitsch.core.notifications.DownloadNotificationManager
 import de.nextinternet.kitsch.data.api.DownloadUrlResponse
@@ -129,7 +130,8 @@ class ApkDownloadWorker @AssistedInject constructor(
 
             // 2. Streaming OkHttp client (avoids buffering large APKs into RAM)
             val downloadClient = okHttpClient.newBuilder()
-                .readTimeout(60, TimeUnit.SECONDS)
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
                 .build()
 
             val outcome = if (directUrl != null) {
@@ -353,6 +355,35 @@ class ApkDownloadWorker @AssistedInject constructor(
                 }
             }
             throw e
+        } catch (e: ItchHttpException) {
+            if (e.statusCode == 429 || e.statusCode in 500..599) {
+                withContext(NonCancellable) {
+                    downloadNotificationManager.cancelProgress(workId)
+                    val savedBytes = tempDownloadFile.length().coerceAtLeast(0L)
+                    downloadTaskDao.updatePaused(
+                        workId = workId,
+                        bytesDownloaded = savedBytes,
+                        totalBytes = knownTotalBytes.coerceAtLeast(savedBytes),
+                        errorMessage = e.message ?: PAUSED_MESSAGE,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                }
+                Result.retry()
+            } else {
+                if (e.statusCode == 404) {
+                    runCatching { tempDownloadFile.delete() }
+                }
+                runCatching { unpackingFile.delete() }
+                downloadNotificationManager.cancelProgress(workId)
+                downloadTaskDao.updateResult(
+                    workId = workId,
+                    status = "FAILED",
+                    apkFilePath = null,
+                    errorMessage = e.message ?: "Download failed",
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+                Result.success()
+            }
         } catch (e: IOException) {
             // Transient connectivity loss (Wi-Fi dropped, socket reset, DNS/timeout),
             // WorkManager coroutine cancellation aborting the OkHttp Call, user pause, or user cancel.

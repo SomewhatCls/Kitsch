@@ -123,6 +123,8 @@ class DownloadRepository @Inject constructor(
     private var activeNetworkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile
     private var reconnectDebounceJob: Job? = null
+    @Volatile
+    private var lastForegroundRecoveryMs: Long = 0L
 
     fun observeAllDownloads(): Flow<List<DownloadTaskEntity>> = downloadTaskDao.observeAll()
 
@@ -360,6 +362,104 @@ class DownloadRepository @Inject constructor(
             it.status == "PAUSED" && it.errorMessage != ApkDownloadWorker.USER_PAUSED_MESSAGE
         } ?: return@withContext
         resumeDownload(paused.workId)
+    }
+
+    /**
+     * Called when Kitsch returns to the foreground. Detects downloads that stalled in the
+     * background (e.g., frozen TCP socket under Doze, OS-killed worker, or WorkManager
+     * exponential retry backoff) and resumes them immediately without requiring manual
+     * stop/restart.
+     */
+    suspend fun recoverStalledOrPausedDownloads() = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now - lastForegroundRecoveryMs < FOREGROUND_RECOVERY_COOLDOWN_MS) return@withContext
+        lastForegroundRecoveryMs = now
+
+        val tasks = downloadTaskDao.getAll()
+        if (tasks.none { it.status in ACTIVE_STATUSES }) return@withContext
+
+        val wifiOnly = userPreferencesStore.currentPreferences().downloadOnWifiOnly
+        if (!isNetworkSatisfied(wifiOnly)) return@withContext
+
+        val queueWorkInfos = runCatching {
+            workManager.getWorkInfosForUniqueWork(DOWNLOAD_QUEUE_WORK_NAME).get()
+        }.getOrDefault(emptyList())
+        val hasRunningWork = queueWorkInfos.any { it.state == WorkInfo.State.RUNNING }
+
+        val inFlight = tasks.filter { it.status in IN_FLIGHT_STATUSES }
+        if (inFlight.isNotEmpty()) {
+            if (!hasRunningWork) {
+                // Worker stopped or was killed by Android while backgrounded without updating Room.
+                for (task in inFlight) {
+                    val partFile = partialFileFor(task)
+                    val savedBytes = if (partFile.exists()) {
+                        partFile.length().coerceAtLeast(task.bytesDownloaded)
+                    } else {
+                        0L
+                    }
+                    downloadTaskDao.updatePaused(
+                        workId = task.workId,
+                        bytesDownloaded = savedBytes,
+                        totalBytes = task.totalBytes.coerceAtLeast(savedBytes),
+                        errorMessage = ApkDownloadWorker.PAUSED_MESSAGE,
+                        updatedAtMillis = now
+                    )
+                }
+                resumePausedDownloads()
+                return@withContext
+            }
+
+            // WorkManager still reports RUNNING, but check whether the TCP stream stalled
+            // silently in the background (normal active streams update updatedAtMillis every ~450ms).
+            val stalledStream = inFlight.firstOrNull { task ->
+                (task.status == "DOWNLOADING" || task.status == "RESOLVING") &&
+                    (now - task.updatedAtMillis) >= STALLED_STREAM_THRESHOLD_MS
+            }
+            if (stalledStream != null) {
+                // Abort the frozen OkHttp Call so input.read() unblocks and flushes .part,
+                // then immediately replace the WorkManager chain to start a fresh Range request.
+                activeDownloadRegistry.pauseAllActive()
+                delay(400.milliseconds)
+                val refreshed = downloadTaskDao.getByWorkId(stalledStream.workId)
+                if (refreshed != null &&
+                    (refreshed.status == "PAUSED" || refreshed.status == "DOWNLOADING" || refreshed.status == "RESOLVING") &&
+                    refreshed.errorMessage != ApkDownloadWorker.USER_PAUSED_MESSAGE
+                ) {
+                    val partFile = partialFileFor(refreshed)
+                    val savedBytes = if (partFile.exists()) {
+                        partFile.length().coerceAtLeast(refreshed.bytesDownloaded)
+                    } else {
+                        0L
+                    }
+                    downloadTaskDao.updatePaused(
+                        workId = refreshed.workId,
+                        bytesDownloaded = savedBytes,
+                        totalBytes = refreshed.totalBytes.coerceAtLeast(savedBytes),
+                        errorMessage = ApkDownloadWorker.PAUSED_MESSAGE,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    resumeDownload(refreshed.workId)
+                }
+                return@withContext
+            }
+            return@withContext
+        }
+
+        // No task is in-flight: resume any auto-paused download or kick a QUEUED task that is
+        // sitting in WorkManager backoff/Doze deferral.
+        if (!hasRunningWork) {
+            val autoPaused = tasks.firstOrNull {
+                it.status == "PAUSED" && it.errorMessage != ApkDownloadWorker.USER_PAUSED_MESSAGE
+            }
+            if (autoPaused != null) {
+                resumeDownload(autoPaused.workId)
+                return@withContext
+            }
+            val stuckQueued = tasks.firstOrNull { it.status == "QUEUED" }
+            if (stuckQueued != null) {
+                resumeDownload(stuckQueued.workId)
+            }
+        }
     }
 
     /**
@@ -742,6 +842,8 @@ class DownloadRepository @Inject constructor(
 
     private companion object {
         const val DOWNLOAD_QUEUE_WORK_NAME = "apk_download_queue"
+        private const val FOREGROUND_RECOVERY_COOLDOWN_MS = 2_000L
+        private const val STALLED_STREAM_THRESHOLD_MS = 15_000L
         val ACTIVE_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING", "PAUSED", "UNPACKING", "INSTALLING")
         val IN_FLIGHT_STATUSES = setOf("RESOLVING", "DOWNLOADING", "UNPACKING", "INSTALLING")
         val INTERRUPTIBLE_STATUSES = setOf("RESOLVING", "DOWNLOADING", "UNPACKING")
