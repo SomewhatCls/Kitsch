@@ -12,9 +12,11 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import coil3.size.Precision
+import de.nextinternet.kitsch.core.installer.ApkInstaller
 import de.nextinternet.kitsch.core.notifications.AppForegroundTracker
 import de.nextinternet.kitsch.core.notifications.DownloadNotificationManager
 import de.nextinternet.kitsch.data.repository.DownloadRepository
+import de.nextinternet.kitsch.data.update.AppUpdateRepository
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +43,12 @@ class KitschApplication : Application(), Configuration.Provider, SingletonImageL
     @Inject
     lateinit var downloadRepository: DownloadRepository
 
+    @Inject
+    lateinit var apkInstaller: ApkInstaller
+
+    @Inject
+    lateinit var appUpdateRepository: AppUpdateRepository
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -49,7 +57,9 @@ class KitschApplication : Application(), Configuration.Provider, SingletonImageL
         downloadNotificationManager.ensureChannels()
         downloadRepository.registerNetworkMonitor(appScope)
         appScope.launch {
+            runCatching { apkInstaller.abandonOrphanedSessionsOnStartup() }
             runCatching { downloadRepository.reconcileInterruptedDownloads() }
+            runCatching { appUpdateRepository.cleanupStaleUpdateFiles() }
         }
     }
 

@@ -46,7 +46,8 @@ class InstallEventBus @Inject constructor() {
 
 data class ApkArchiveMetadata(
     val packageName: String,
-    val versionName: String?
+    val versionName: String?,
+    val longVersionCode: Long = 0L
 )
 
 private data class PendingInstallRequest(
@@ -116,10 +117,53 @@ class ApkInstaller @Inject constructor(
             @Suppress("DEPRECATION")
             context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
         } ?: return null
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
         return ApkArchiveMetadata(
             packageName = info.packageName,
-            versionName = info.versionName
+            versionName = info.versionName,
+            longVersionCode = versionCode
         )
+    }
+
+    /**
+     * Returns true if the package represented by [apkFile] is already installed on the device
+     * at the same or newer version code.
+     */
+    fun isApkAlreadyInstalled(apkFile: File): Boolean {
+        val metadata = extractArchiveMetadata(apkFile) ?: return false
+        val installedInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    metadata.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(metadata.packageName, 0)
+            }
+        }.getOrNull() ?: return false
+        val installedCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            installedInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            installedInfo.versionCode.toLong()
+        }
+        return installedCode >= metadata.longVersionCode
+    }
+
+    /**
+     * Abandons any dangling PackageInstaller sessions left over from a previous process crash
+     * or force-stop so Android frees staged APK copies and never surfaces stale prompts.
+     */
+    fun abandonOrphanedSessionsOnStartup() {
+        runCatching {
+            abandonOrphanedSessions(context.packageManager.packageInstaller)
+        }
     }
 
     suspend fun installApk(

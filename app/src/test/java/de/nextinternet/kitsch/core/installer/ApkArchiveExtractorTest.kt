@@ -93,6 +93,23 @@ class ApkArchiveExtractorTest {
         assertFalse(downloaded.exists())
     }
 
+    @Test
+    fun `rejects corrupt nested APK inside ZIP and cleans up temp unpacking file`() = runTest {
+        val downloaded = tempFolder.newFile("corrupt_bundle.zip")
+        writeZip(
+            downloaded,
+            mapOf("game.apk" to "not-a-valid-zip-apk".toByteArray())
+        )
+        val target = File(tempFolder.root, "out.apk")
+
+        val result = extractor.prepareInstallableApk(downloaded, target)
+
+        assertTrue(result is ApkExtractionResult.Failure)
+        assertFalse(downloaded.exists())
+        assertFalse(target.exists())
+        assertFalse(File(tempFolder.root, "${target.name}.unpacking").exists())
+    }
+
     private fun writeZip(file: File, entries: Map<String, ByteArray>) {
         file.writeBytes(buildZipBytes(entries))
     }

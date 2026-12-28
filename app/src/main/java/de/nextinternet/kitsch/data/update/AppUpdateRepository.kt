@@ -220,6 +220,10 @@ class AppUpdateRepository internal constructor(
                             output.flush()
                         }
                     }
+                    if (totalBytes > 0L && downloaded < totalBytes) {
+                        runCatching { partFile.delete() }
+                        error("Update download ended prematurely ($downloaded / $totalBytes bytes).")
+                    }
                 }
 
                 if (targetFile.exists()) targetFile.delete()
@@ -230,9 +234,11 @@ class AppUpdateRepository internal constructor(
 
                 installApkFile(release, targetFile)
             } catch (e: CancellationException) {
+                runCatching { File(File(cacheDirProvider(), "app_updates"), "${targetFile.name}.part").delete() }
                 _state.value = AppUpdateState.UpdateAvailable(release)
                 throw e
             } catch (e: Exception) {
+                runCatching { File(File(cacheDirProvider(), "app_updates"), "${targetFile.name}.part").delete() }
                 _state.value = AppUpdateState.Error(
                     message = e.message ?: "Failed to download update.",
                     release = release
@@ -336,6 +342,28 @@ class AppUpdateRepository internal constructor(
                 val body = response.body.string()
                 val dto = json.decodeFromString(GitHubReleaseDto.serializer(), body)
                 AppVersionComparator.toReleaseInfo(dto)
+            }
+        }
+    }
+
+    /**
+     * Deletes interrupted `.part` files and any self-update APKs whose version is already
+     * installed (common because Android kills the old process during a self-update before
+     * InstallResultReceiver can delete the APK).
+     */
+    suspend fun cleanupStaleUpdateFiles() = withContext(Dispatchers.IO) {
+        val dir = File(cacheDirProvider(), "app_updates")
+        if (!dir.exists()) return@withContext
+        val currentVersion = currentVersionProvider()
+        dir.listFiles()?.forEach { file ->
+            val isPartOrTemp = file.name.endsWith(".part") || file.name.endsWith(".tmp")
+            val isEmpty = file.isFile && file.length() <= 0L
+            val isObsoleteApk = file.name.startsWith("kitsch-") && file.name.endsWith(".apk") && run {
+                val apkVersion = file.name.removePrefix("kitsch-").removeSuffix(".apk")
+                !AppVersionComparator.isNewerVersion(apkVersion, currentVersion)
+            }
+            if (isPartOrTemp || isEmpty || isObsoleteApk) {
+                runCatching { file.deleteRecursively() }
             }
         }
     }

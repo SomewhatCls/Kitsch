@@ -18,6 +18,7 @@ import androidx.work.WorkRequest
 import androidx.work.workDataOf
 import de.nextinternet.kitsch.core.database.DownloadTaskDao
 import de.nextinternet.kitsch.core.database.DownloadTaskEntity
+import de.nextinternet.kitsch.core.installer.ApkInstaller
 import de.nextinternet.kitsch.core.notifications.DownloadNotificationManager
 import de.nextinternet.kitsch.data.settings.UserPreferencesStore
 import de.nextinternet.kitsch.domain.model.GameUpload
@@ -106,7 +107,8 @@ class DownloadRepository @Inject constructor(
     private val downloadTaskDao: DownloadTaskDao,
     private val userPreferencesStore: UserPreferencesStore,
     private val downloadNotificationManager: DownloadNotificationManager,
-    private val activeDownloadRegistry: ActiveDownloadRegistry
+    private val activeDownloadRegistry: ActiveDownloadRegistry,
+    private val apkInstaller: ApkInstaller
 ) {
     private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
     private val connectivityManager: ConnectivityManager? by lazy {
@@ -521,39 +523,136 @@ class DownloadRepository @Inject constructor(
             deletePartialFile(task)
         }
         downloadTaskDao.deleteAll()
+        sweepOrphanedApkFiles(retainedFileNames = emptySet())
     }
 
     /**
-     * Reconciles downloads that were mid-flight when the app process was killed.
-     * If WorkManager has queued the task for retry (e.g. waiting for network), reflect
-     * it as PAUSED with its preserved partial byte count instead of appearing stuck.
+     * Reconciles downloads that were mid-flight when the app process was killed (force-stop,
+     * crash, or dead battery) and sweeps any orphaned APK/archive/temp files from internal storage.
      */
     suspend fun reconcileInterruptedDownloads() = withContext(Dispatchers.IO) {
         val tasks = downloadTaskDao.getAll()
         val now = System.currentTimeMillis()
+        val deleteApkAfterInstall = runCatching {
+            userPreferencesStore.currentPreferences().deleteApkAfterInstall
+        }.getOrDefault(true)
         val queueWorkInfos = runCatching {
             workManager.getWorkInfosForUniqueWork(DOWNLOAD_QUEUE_WORK_NAME).get()
         }.getOrDefault(emptyList())
         val hasRunningWork = queueWorkInfos.any { it.state == WorkInfo.State.RUNNING }
-        if (hasRunningWork) return@withContext
+
+        val retainedFileNames = mutableSetOf<String>()
 
         for (task in tasks) {
-            if (task.status !in INTERRUPTIBLE_STATUSES) continue
-            val partFile = partialFileFor(task)
-            val savedBytes = if (partFile.exists()) {
-                partFile.length().coerceAtLeast(task.bytesDownloaded)
-            } else {
-                task.bytesDownloaded
+            when (task.status) {
+                "INSTALLED" -> {
+                    deletePartialFile(task)
+                    val path = task.apkFilePath
+                    if (!path.isNullOrBlank()) {
+                        val file = File(path)
+                        if (deleteApkAfterInstall) {
+                            runCatching { file.delete() }
+                            downloadTaskDao.markInstalledByApkPath(
+                                apkFilePath = path,
+                                apkFilePathAfter = null,
+                                updatedAtMillis = now
+                            )
+                        } else if (file.exists() && file.length() > 0L) {
+                            retainedFileNames.add(file.name)
+                        }
+                    }
+                }
+
+                "FAILED", "CANCELLED", ApkDownloadWorker.STATUS_NEEDS_WEB_CAPTURE -> {
+                    deletePartialFile(task)
+                    task.apkFilePath?.let { path ->
+                        runCatching { File(path).delete() }
+                    }
+                }
+
+                "COMPLETED", "INSTALLING" -> {
+                    deletePartialFile(task)
+                    val path = task.apkFilePath
+                    val file = if (!path.isNullOrBlank()) File(path) else null
+                    if (file == null || !file.exists() || file.length() <= 0L) {
+                        file?.let { runCatching { it.delete() } }
+                        downloadTaskDao.updateResult(
+                            workId = task.workId,
+                            status = "FAILED",
+                            apkFilePath = null,
+                            errorMessage = "Downloaded file is no longer available.",
+                            updatedAtMillis = now
+                        )
+                    } else if (task.status == "INSTALLING" && apkInstaller.isApkAlreadyInstalled(file)) {
+                        if (deleteApkAfterInstall) {
+                            runCatching { file.delete() }
+                        } else {
+                            retainedFileNames.add(file.name)
+                        }
+                        downloadTaskDao.markInstalledByApkPath(
+                            apkFilePath = path!!,
+                            apkFilePathAfter = if (deleteApkAfterInstall) null else path,
+                            updatedAtMillis = now
+                        )
+                    } else {
+                        if (task.status == "INSTALLING") {
+                            downloadTaskDao.updateResult(
+                                workId = task.workId,
+                                status = "COMPLETED",
+                                apkFilePath = path,
+                                errorMessage = null,
+                                updatedAtMillis = now
+                            )
+                        }
+                        retainedFileNames.add(file.name)
+                    }
+                }
+
+                "QUEUED", "RESOLVING", "DOWNLOADING", "PAUSED", "UNPACKING" -> {
+                    if (hasRunningWork) {
+                        retainedFileNames.add(partialFileFor(task).name)
+                        retainedFileNames.add(unpackingFileFor(task).name)
+                        continue
+                    }
+                    // Any in-progress unpacking file cannot be resumed after process death.
+                    runCatching { unpackingFileFor(task).delete() }
+
+                    val canResume = resolveInputData(task) != null
+                    if (!canResume) {
+                        deletePartialFile(task)
+                        task.apkFilePath?.let { path -> runCatching { File(path).delete() } }
+                        downloadNotificationManager.cancelProgress(task.workId)
+                        downloadTaskDao.updateResult(
+                            workId = task.workId,
+                            status = "FAILED",
+                            apkFilePath = null,
+                            errorMessage = "Download was interrupted and can't be resumed. Please download again.",
+                            updatedAtMillis = now
+                        )
+                    } else {
+                        val partFile = partialFileFor(task)
+                        val savedBytes = if (partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
+                        if (savedBytes > 0L) {
+                            retainedFileNames.add(partFile.name)
+                        }
+                        if (task.status in INTERRUPTIBLE_STATUSES) {
+                            downloadTaskDao.updatePaused(
+                                workId = task.workId,
+                                bytesDownloaded = savedBytes,
+                                totalBytes = task.totalBytes.coerceAtLeast(savedBytes),
+                                errorMessage = ApkDownloadWorker.PAUSED_MESSAGE,
+                                updatedAtMillis = now
+                            )
+                        }
+                    }
+                }
             }
-            downloadTaskDao.updatePaused(
-                workId = task.workId,
-                bytesDownloaded = savedBytes,
-                totalBytes = task.totalBytes.coerceAtLeast(savedBytes),
-                errorMessage = ApkDownloadWorker.PAUSED_MESSAGE,
-                updatedAtMillis = now
-            )
         }
-        resumePausedDownloads()
+
+        if (!hasRunningWork) {
+            sweepOrphanedApkFiles(retainedFileNames)
+            resumePausedDownloads()
+        }
     }
 
     private fun buildDownloadRequest(inputData: Data, networkType: NetworkType): OneTimeWorkRequest =
@@ -620,14 +719,31 @@ class DownloadRepository @Inject constructor(
         return File(apksDir, "$safeName.part")
     }
 
+    private fun unpackingFileFor(task: DownloadTaskEntity): File {
+        val apksDir = File(context.filesDir, "apks")
+        val safeName = ApkDownloadWorker.buildSafeApkFilename(task.filename, task.gameId, task.uploadId)
+        return File(apksDir, "$safeName.unpacking")
+    }
+
     private fun deletePartialFile(task: DownloadTaskEntity) {
         runCatching { partialFileFor(task).delete() }
+        runCatching { unpackingFileFor(task).delete() }
+    }
+
+    private fun sweepOrphanedApkFiles(retainedFileNames: Set<String>) {
+        val apksDir = File(context.filesDir, "apks")
+        if (!apksDir.exists()) return
+        apksDir.listFiles()?.forEach { file ->
+            if (file.name !in retainedFileNames) {
+                runCatching { file.deleteRecursively() }
+            }
+        }
     }
 
     private companion object {
         const val DOWNLOAD_QUEUE_WORK_NAME = "apk_download_queue"
         val ACTIVE_STATUSES = setOf("QUEUED", "RESOLVING", "DOWNLOADING", "PAUSED", "UNPACKING", "INSTALLING")
         val IN_FLIGHT_STATUSES = setOf("RESOLVING", "DOWNLOADING", "UNPACKING", "INSTALLING")
-        val INTERRUPTIBLE_STATUSES = setOf("RESOLVING", "DOWNLOADING")
+        val INTERRUPTIBLE_STATUSES = setOf("RESOLVING", "DOWNLOADING", "UNPACKING")
     }
 }

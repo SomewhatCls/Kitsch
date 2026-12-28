@@ -129,6 +129,8 @@ class InstallResultReceiver : BroadcastReceiver() {
                                 if (shouldDeleteApk) {
                                     runCatching { File(apkPath).delete() }
                                 }
+                                runCatching { File("$apkPath.part").delete() }
+                                runCatching { File("$apkPath.unpacking").delete() }
                                 downloadTaskDao.markInstalledByApkPath(
                                     apkFilePath = apkPath,
                                     apkFilePathAfter = if (shouldDeleteApk) null else apkPath,
@@ -151,10 +153,39 @@ class InstallResultReceiver : BroadcastReceiver() {
             }
 
             else -> {
+                val apkPath = intent.getStringExtra(EXTRA_APK_PATH)
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     ?: "Installation failed (status $status)"
-                installEventBus.emit(InstallOutcome.Failure(gameId = gameId, message = message))
-                apkInstaller.onSessionFinished(sessionId)
+                if (status == PackageInstaller.STATUS_FAILURE_INVALID && !apkPath.isNullOrBlank()) {
+                    val pendingResult = goAsync()
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            runCatching { File(apkPath).delete() }
+                            runCatching { File("$apkPath.part").delete() }
+                            runCatching { File("$apkPath.unpacking").delete() }
+                            if (!isSelfUpdate) {
+                                val matchingTasks = downloadTaskDao.getAll().filter { it.apkFilePath == apkPath }
+                                val now = System.currentTimeMillis()
+                                for (task in matchingTasks) {
+                                    downloadTaskDao.updateResult(
+                                        workId = task.workId,
+                                        status = "FAILED",
+                                        apkFilePath = null,
+                                        errorMessage = "Downloaded APK is invalid or corrupted. Please download again.",
+                                        updatedAtMillis = now
+                                    )
+                                }
+                            }
+                            installEventBus.emit(InstallOutcome.Failure(gameId = gameId, message = message))
+                        } finally {
+                            apkInstaller.onSessionFinished(sessionId)
+                            pendingResult.finish()
+                        }
+                    }
+                } else {
+                    installEventBus.emit(InstallOutcome.Failure(gameId = gameId, message = message))
+                    apkInstaller.onSessionFinished(sessionId)
+                }
             }
         }
     }

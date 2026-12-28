@@ -35,6 +35,9 @@ class ApkArchiveExtractor @Inject constructor() {
             )
         }
 
+        val parent = outputApkFile.parentFile ?: downloadedFile.parentFile
+        val tempOut = File(parent, "${outputApkFile.name}.unpacking")
+
         val zipResult = runCatching {
             ZipFile(downloadedFile).use { zip ->
                 val entries = zip.entries().toList()
@@ -57,53 +60,87 @@ class ApkArchiveExtractor @Inject constructor() {
                     ?: return@use ZipInspection.NoApkInZip
 
                 onUnpackingStarted()
-                val parent = outputApkFile.parentFile ?: downloadedFile.parentFile
-                val tempOut = File(parent, "${outputApkFile.name}.unpacking")
-                zip.getInputStream(bestEntry).use { input ->
-                    tempOut.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
+                if (tempOut.exists()) runCatching { tempOut.delete() }
+                try {
+                    zip.getInputStream(bestEntry).use { input ->
+                        tempOut.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                            }
+                            output.flush()
                         }
-                        output.flush()
                     }
+                    if (!isValidApkZip(tempOut)) {
+                        runCatching { tempOut.delete() }
+                        return@use ZipInspection.CorruptExtractedApk
+                    }
+                } catch (t: Throwable) {
+                    runCatching { tempOut.delete() }
+                    throw t
                 }
                 ZipInspection.Extracted(tempOut)
             }
         }
 
         val inspection = zipResult.getOrElse {
-            downloadedFile.delete()
+            runCatching { tempOut.delete() }
+            runCatching { downloadedFile.delete() }
             return ApkExtractionResult.Failure("Downloaded file is not a valid APK or ZIP archive.")
         }
 
         return when (inspection) {
             ZipInspection.DirectApk -> {
                 if (downloadedFile.absolutePath != outputApkFile.absolutePath) {
-                    if (outputApkFile.exists()) outputApkFile.delete()
+                    if (outputApkFile.exists()) runCatching { outputApkFile.delete() }
                     if (!downloadedFile.renameTo(outputApkFile)) {
-                        downloadedFile.copyTo(outputApkFile, overwrite = true)
-                        downloadedFile.delete()
+                        try {
+                            downloadedFile.copyTo(outputApkFile, overwrite = true)
+                            runCatching { downloadedFile.delete() }
+                        } catch (e: Exception) {
+                            runCatching { outputApkFile.delete() }
+                            runCatching { downloadedFile.delete() }
+                            return ApkExtractionResult.Failure("Failed to save APK file: ${e.message ?: "I/O error"}")
+                        }
                     }
                 }
                 ApkExtractionResult.Ready(apkFile = outputApkFile, wasUnpacked = false)
             }
             is ZipInspection.Extracted -> {
-                downloadedFile.delete()
-                if (outputApkFile.exists()) outputApkFile.delete()
+                runCatching { downloadedFile.delete() }
+                if (outputApkFile.exists()) runCatching { outputApkFile.delete() }
                 if (!inspection.tempApkFile.renameTo(outputApkFile)) {
-                    inspection.tempApkFile.copyTo(outputApkFile, overwrite = true)
-                    inspection.tempApkFile.delete()
+                    try {
+                        inspection.tempApkFile.copyTo(outputApkFile, overwrite = true)
+                        runCatching { inspection.tempApkFile.delete() }
+                    } catch (e: Exception) {
+                        runCatching { outputApkFile.delete() }
+                        runCatching { inspection.tempApkFile.delete() }
+                        return ApkExtractionResult.Failure("Failed to extract APK file: ${e.message ?: "I/O error"}")
+                    }
                 }
                 ApkExtractionResult.Ready(apkFile = outputApkFile, wasUnpacked = true)
             }
             ZipInspection.NoApkInZip -> {
-                downloadedFile.delete()
+                runCatching { downloadedFile.delete() }
                 ApkExtractionResult.Failure("Archive does not contain an Android APK.")
             }
+            ZipInspection.CorruptExtractedApk -> {
+                runCatching { downloadedFile.delete() }
+                ApkExtractionResult.Failure("Extracted APK is corrupted or incomplete.")
+            }
         }
+    }
+
+    private fun isValidApkZip(file: File): Boolean {
+        if (!file.exists() || file.length() <= 0L) return false
+        return runCatching {
+            ZipFile(file).use { inner ->
+                inner.getEntry("AndroidManifest.xml") != null
+            }
+        }.getOrDefault(false)
     }
 
     private fun isIgnoredArchiveEntry(name: String): Boolean {
@@ -141,5 +178,6 @@ class ApkArchiveExtractor @Inject constructor() {
         data object DirectApk : ZipInspection
         data class Extracted(val tempApkFile: File) : ZipInspection
         data object NoApkInZip : ZipInspection
+        data object CorruptExtractedApk : ZipInspection
     }
 }

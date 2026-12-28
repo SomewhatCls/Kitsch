@@ -81,10 +81,12 @@ class ApkDownloadWorker @AssistedInject constructor(
         val safeName = buildSafeApkFilename(filename, gameId, uploadId)
         val tempDownloadFile = File(apksDir, "$safeName.part")
         val targetFile = File(apksDir, safeName)
+        val unpackingFile = File(apksDir, "${targetFile.name}.unpacking")
 
         val existingTask = downloadTaskDao.getByWorkId(workId)
         if (existingTask == null || existingTask.status == "CANCELLED" || activeDownloadRegistry.isCancelled(workId)) {
-            tempDownloadFile.delete()
+            runCatching { tempDownloadFile.delete() }
+            runCatching { unpackingFile.delete() }
             downloadNotificationManager.cancelProgress(workId)
             activeDownloadRegistry.unregister(workId)
             return@withContext Result.success()
@@ -201,7 +203,8 @@ class ApkDownloadWorker @AssistedInject constructor(
 
             when (outcome) {
                 is DownloadOutcome.Cancelled -> {
-                    tempDownloadFile.delete()
+                    runCatching { tempDownloadFile.delete() }
+                    runCatching { unpackingFile.delete() }
                     downloadNotificationManager.cancelProgress(workId)
                     return@withContext Result.success()
                 }
@@ -231,7 +234,8 @@ class ApkDownloadWorker @AssistedInject constructor(
                     return@withContext Result.retry()
                 }
                 is DownloadOutcome.NeedsWebCapture -> {
-                    tempDownloadFile.delete()
+                    runCatching { tempDownloadFile.delete() }
+                    runCatching { unpackingFile.delete() }
                     downloadNotificationManager.cancelProgress(workId)
                     downloadTaskDao.updateResult(
                         workId = workId,
@@ -380,6 +384,8 @@ class ApkDownloadWorker @AssistedInject constructor(
                 Result.retry()
             }
         } catch (e: Exception) {
+            runCatching { tempDownloadFile.delete() }
+            runCatching { unpackingFile.delete() }
             downloadNotificationManager.cancelProgress(workId)
             downloadTaskDao.updateResult(
                 workId = workId,
@@ -524,6 +530,30 @@ class ApkDownloadWorker @AssistedInject constructor(
             return DownloadOutcome.NeedsWebCapture(response.request.url.toString())
         }
         val isPartialContent = response.code == 206 && requestedRangeOffset > 0L
+        if (isPartialContent) {
+            val contentRange = parseContentRange(response.header("Content-Range"))
+            val offsetMatches = contentRange != null && contentRange.start == requestedRangeOffset
+            val totalMatches = contentRange?.total == null ||
+                knownTotalBytes <= 0L ||
+                contentRange.total == knownTotalBytes
+            if (!offsetMatches || !totalMatches) {
+                // Server returned an unexpected range or the remote file size changed since pause;
+                // discard the partial file and restart cleanly from byte 0 to prevent corruption.
+                runCatching { targetFile.delete() }
+                return executeResumableRequest(
+                    downloadClient = downloadClient,
+                    url = response.request.url.toString(),
+                    targetFile = targetFile,
+                    workId = workId,
+                    title = title,
+                    knownTotalBytes = 0L,
+                    onTotalBytesKnown = onTotalBytesKnown,
+                    cookie = response.request.header("Cookie"),
+                    userAgent = response.request.header("User-Agent"),
+                    allowRange = false
+                )
+            }
+        }
         return streamResponseToFile(
             response = response,
             targetFile = targetFile,
@@ -630,6 +660,10 @@ class ApkDownloadWorker @AssistedInject constructor(
             }
         }
 
+        if (totalBytes > 0L && downloadedBytes < totalBytes) {
+            throw IOException("Download ended prematurely ($downloadedBytes / $totalBytes bytes)")
+        }
+
         downloadTaskDao.updateProgress(
             workId = workId,
             status = "DOWNLOADING",
@@ -661,6 +695,12 @@ class ApkDownloadWorker @AssistedInject constructor(
         }
     }
 
+    internal data class ContentRangeInfo(
+        val start: Long,
+        val end: Long,
+        val total: Long?
+    )
+
     companion object {
         const val STATUS_NEEDS_WEB_CAPTURE = "NEEDS_WEB_CAPTURE"
         const val PAUSED_MESSAGE = "Paused · Waiting for connection"
@@ -688,6 +728,24 @@ class ApkDownloadWorker @AssistedInject constructor(
             val base = candidate.take(64).ifBlank { "game.apk" }
             val withExt = if (base.endsWith(".apk", ignoreCase = true)) base else "$base.apk"
             return "g${gameId}_u${uploadId}_$withExt"
+        }
+
+        internal fun parseContentRange(header: String?): ContentRangeInfo? {
+            if (header.isNullOrBlank()) return null
+            val trimmed = header.trim()
+            if (!trimmed.startsWith("bytes ", ignoreCase = true)) return null
+            val spec = trimmed.substring(6).trim()
+            val rangePart = spec.substringBefore('/', "").trim()
+            val totalPart = spec.substringAfter('/', "").trim()
+            val start = rangePart.substringBefore('-', "").trim().toLongOrNull() ?: return null
+            val end = rangePart.substringAfter('-', "").trim().toLongOrNull() ?: return null
+            if (start < 0L || end < start) return null
+            val total = if (totalPart == "*" || totalPart.isBlank()) {
+                null
+            } else {
+                totalPart.toLongOrNull()?.takeIf { it > 0L } ?: return null
+            }
+            return ContentRangeInfo(start = start, end = end, total = total)
         }
 
         internal fun parseTotalBytesFromContentRange(header: String?): Long? {

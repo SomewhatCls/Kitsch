@@ -238,6 +238,25 @@ class AppUpdateRepositoryTest {
         assertEquals(1, apkDownloadHits.get())
     }
 
+    @Test
+    fun `cleanupStaleUpdateFiles deletes part files and installed APKs but keeps newer pending APK`() = runBlocking {
+        val updatesDir = File(tempCacheDir, "app_updates").apply { mkdirs() }
+        val partFile = File(updatesDir, "kitsch-1.0.2.apk.part").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val oldApk = File(updatesDir, "kitsch-1.0.0.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val sameApk = File(updatesDir, "kitsch-1.0.1.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val emptyNewApk = File(updatesDir, "kitsch-1.0.3.apk").apply { writeBytes(byteArrayOf()) }
+        val newerApk = File(updatesDir, "kitsch-1.0.2.apk").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+
+        val repo = createRepository(currentVersion = "1.0.1")
+        repo.cleanupStaleUpdateFiles()
+
+        assertFalse(partFile.exists())
+        assertFalse(oldApk.exists())
+        assertFalse(sameApk.exists())
+        assertFalse(emptyNewApk.exists())
+        assertTrue(newerApk.exists())
+    }
+
     private fun createRepository(
         currentVersion: String,
         canInstall: Boolean = true,

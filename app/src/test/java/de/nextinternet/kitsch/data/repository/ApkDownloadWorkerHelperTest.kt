@@ -18,6 +18,20 @@ class ApkDownloadWorkerHelperTest {
     }
 
     @Test
+    fun `parseContentRange validates range start, end, and total for safe HTTP 206 resume`() {
+        val valid = ApkDownloadWorker.parseContentRange("bytes 524288-1048575/1048576")
+        assertEquals(ApkDownloadWorker.ContentRangeInfo(524288L, 1048575L, 1048576L), valid)
+
+        val unknownTotal = ApkDownloadWorker.parseContentRange("bytes 100-199/*")
+        assertEquals(ApkDownloadWorker.ContentRangeInfo(100L, 199L, null), unknownTotal)
+
+        assertNull(ApkDownloadWorker.parseContentRange("bytes */5000"))
+        assertNull(ApkDownloadWorker.parseContentRange("bytes 200-100/5000"))
+        assertNull(ApkDownloadWorker.parseContentRange("items 0-10/20"))
+        assertNull(ApkDownloadWorker.parseContentRange(null))
+    }
+
+    @Test
     fun `buildSafeApkFilename produces deterministic filename for resume matching`() {
         val first = ApkDownloadWorker.buildSafeApkFilename("My Game v1.0.apk", gameId = 42L, uploadId = 99L)
         val second = ApkDownloadWorker.buildSafeApkFilename("My Game v1.0.apk", gameId = 42L, uploadId = 99L)
