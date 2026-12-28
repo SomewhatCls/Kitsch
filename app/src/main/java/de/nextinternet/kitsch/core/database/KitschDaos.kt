@@ -57,8 +57,32 @@ interface InstalledGameDao {
     @Query("UPDATE installed_games SET pageThemeJson = :pageThemeJson WHERE gameId = :gameId")
     suspend fun updatePageTheme(gameId: Long, pageThemeJson: String?)
 
+    @Query("UPDATE installed_games SET installedVersion = :installedVersion WHERE gameId = :gameId")
+    suspend fun updateInstalledVersion(gameId: Long, installedVersion: String?)
+
     @Query("SELECT * FROM installed_games WHERE pageThemeJson IS NULL")
     suspend fun getMissingThemes(): List<InstalledGameEntity>
+}
+
+@Dao
+interface CachedGameUpdateDao {
+    @Query("SELECT * FROM cached_game_updates")
+    fun observeAll(): Flow<List<CachedGameUpdateEntity>>
+
+    @Query("SELECT * FROM cached_game_updates")
+    suspend fun getAll(): List<CachedGameUpdateEntity>
+
+    @Query("SELECT * FROM cached_game_updates WHERE gameId = :gameId LIMIT 1")
+    suspend fun getByGameId(gameId: Long): CachedGameUpdateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: CachedGameUpdateEntity)
+
+    @Query("DELETE FROM cached_game_updates WHERE gameId = :gameId")
+    suspend fun deleteByGameId(gameId: Long)
+
+    @Query("DELETE FROM cached_game_updates")
+    suspend fun deleteAll()
 }
 
 @Dao

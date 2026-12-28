@@ -60,3 +60,14 @@ data class DownloadTaskEntity(
     val errorMessage: String?,
     val updatedAtMillis: Long
 )
+
+@Entity(tableName = "cached_game_updates")
+data class CachedGameUpdateEntity(
+    @PrimaryKey val gameId: Long,
+    val packageName: String,
+    val uploadJson: String?,
+    val downloadKeyId: Long?,
+    val checkedAtMillis: Long,
+    val installedVersionCodeAtCheck: Long,
+    val installedLastUpdateTimeAtCheck: Long
+)

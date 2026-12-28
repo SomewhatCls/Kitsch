@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -353,14 +354,19 @@ class LibraryViewModel @Inject constructor(
             libraryRepository.syncInstalledGames()
         }
         viewModelScope.launch {
-            libraryRepository.observeInstalledGames().collect { installed ->
+            combine(
+                libraryRepository.observeInstalledGames(),
+                libraryRepository.observeCachedUpdates()
+            ) { installed, cachedUpdates ->
+                installed to cachedUpdates
+            }.collect { (installed, cachedUpdates) ->
                 val validPackages = installed.map { it.packageName }.toSet()
                 val validGameIds = installed.map { it.gameId }.toSet()
                 _uiState.update { state ->
                     state.copy(
                         installedGames = installed,
                         selectedPackageNames = state.selectedPackageNames.intersect(validPackages),
-                        availableUpdates = state.availableUpdates.filterKeys { it in validGameIds }
+                        availableUpdates = cachedUpdates.filterKeys { it in validGameIds }
                     )
                 }
             }
@@ -986,11 +992,46 @@ class LibraryViewModel @Inject constructor(
     }
 
     private fun startUpdateForGame(game: InstalledGameItem) {
-        val update = _uiState.value.availableUpdates[game.gameId] ?: return
+        val cachedUpdate = _uiState.value.availableUpdates[game.gameId] ?: return
         if (!apkInstaller.canRequestPackageInstalls()) {
             _effects.tryEmit(LibraryEffect.RequestUnknownSourcesPermission)
             return
         }
+        val ageMs = System.currentTimeMillis() - cachedUpdate.checkedAtMillis
+        if (ageMs < LibraryRepository.UPDATE_REVERIFY_THRESHOLD_MS) {
+            proceedWithUpdate(game, cachedUpdate)
+            return
+        }
+        if (game.gameId in _uiState.value.checkingUpdateGameIds) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds + game.gameId) }
+            val result = try {
+                libraryRepository.checkForGameUpdate(
+                    installed = game,
+                    isAuthenticated = _uiState.value.isAuthenticated
+                )
+            } finally {
+                _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds - game.gameId) }
+            }
+            result.onSuccess { freshUpdate ->
+                if (freshUpdate != null) {
+                    proceedWithUpdate(game, freshUpdate)
+                } else {
+                    _uiState.update {
+                        it.copy(snackbarMessage = "${game.title} is already up to date")
+                    }
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = error.message ?: "Couldn't verify update for ${game.title}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun proceedWithUpdate(game: InstalledGameItem, update: AvailableGameUpdate) {
         val upload = update.upload
         if (upload == null) {
             if (!_uiState.value.isAuthenticated) {
@@ -1016,52 +1057,87 @@ class LibraryViewModel @Inject constructor(
             _effects.tryEmit(LibraryEffect.RequestUnknownSourcesPermission)
             return
         }
-        val gamesById = state.installedGames.associateBy { it.gameId }
-        var startedCount = 0
-        var skippedExternal = 0
-        var needsAuth = false
-        for ((gameId, update) in state.availableUpdates) {
-            val game = gamesById[gameId] ?: continue
-            val existingTask = state.activeUpdateTasks[gameId]
-            if (existingTask != null && existingTask.status != "COMPLETED") continue
-            val upload = update.upload
-            if (upload == null) {
-                if (!state.isAuthenticated) needsAuth = true
-                continue
-            }
-            if (upload.isExternal) {
-                skippedExternal++
-                continue
-            }
-            enqueueUpdateDownload(game, update)
-            startedCount++
-        }
-        when {
-            startedCount > 0 && skippedExternal > 0 -> {
-                _uiState.update {
-                    it.copy(
-                        snackbarMessage = "Updating $startedCount game(s). Tap external updates individually to confirm."
-                    )
+        viewModelScope.launch {
+            val gamesById = _uiState.value.installedGames.associateBy { it.gameId }
+            val isAuthed = _uiState.value.isAuthenticated
+            val now = System.currentTimeMillis()
+            val candidateEntries = _uiState.value.availableUpdates.entries.toList()
+
+            var startedCount = 0
+            var skippedExternal = 0
+            var alreadyUpToDateCount = 0
+            var needsAuth = false
+            var firstExternal: PendingExternalLibraryUpdate? = null
+            var abortError: Throwable? = null
+
+            for ((gameId, cachedUpdate) in candidateEntries) {
+                val game = gamesById[gameId] ?: continue
+                val existingTask = _uiState.value.activeUpdateTasks[gameId]
+                if (existingTask != null && existingTask.status != "COMPLETED") continue
+
+                val resolvedUpdate = if (now - cachedUpdate.checkedAtMillis < LibraryRepository.UPDATE_REVERIFY_THRESHOLD_MS) {
+                    cachedUpdate
+                } else {
+                    _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds + gameId) }
+                    val verifyResult = try {
+                        libraryRepository.checkForGameUpdate(game, isAuthenticated = isAuthed)
+                    } finally {
+                        _uiState.update { it.copy(checkingUpdateGameIds = it.checkingUpdateGameIds - gameId) }
+                    }
+                    if (verifyResult.isFailure) {
+                        val err = verifyResult.exceptionOrNull()
+                        if ((err as? ItchHttpException)?.shouldAbortBatch == true) {
+                            abortError = err
+                            break
+                        }
+                        continue
+                    }
+                    val fresh = verifyResult.getOrNull()
+                    if (fresh == null) {
+                        alreadyUpToDateCount++
+                        continue
+                    }
+                    fresh
                 }
+
+                val upload = resolvedUpdate.upload
+                if (upload == null) {
+                    if (!isAuthed) needsAuth = true
+                    continue
+                }
+                if (upload.isExternal) {
+                    skippedExternal++
+                    if (firstExternal == null) {
+                        firstExternal = PendingExternalLibraryUpdate(game, resolvedUpdate)
+                    }
+                    continue
+                }
+                enqueueUpdateDownload(game, resolvedUpdate)
+                startedCount++
             }
-            startedCount > 0 -> {
-                val label = if (startedCount == 1) "1 game" else "$startedCount games"
-                _uiState.update { it.copy(snackbarMessage = "Updating $label") }
-            }
-            skippedExternal > 0 -> {
-                val firstExternal = state.availableUpdates.entries.firstNotNullOfOrNull { (id, upd) ->
-                    val g = gamesById[id]
-                    if (g != null && upd.upload?.isExternal == true) {
-                        PendingExternalLibraryUpdate(g, upd)
-                    } else {
-                        null
+            when {
+                abortError != null -> {
+                    _uiState.update { it.copy(snackbarMessage = abortError.message) }
+                }
+                startedCount > 0 && skippedExternal > 0 -> {
+                    _uiState.update {
+                        it.copy(
+                            snackbarMessage = "Updating $startedCount game(s). Tap external updates individually to confirm."
+                        )
                     }
                 }
-                if (firstExternal != null) {
+                startedCount > 0 -> {
+                    val label = if (startedCount == 1) "1 game" else "$startedCount games"
+                    _uiState.update { it.copy(snackbarMessage = "Updating $label") }
+                }
+                skippedExternal > 0 && firstExternal != null -> {
                     _uiState.update { it.copy(pendingExternalUpdate = firstExternal) }
                 }
+                alreadyUpToDateCount > 0 -> {
+                    _uiState.update { it.copy(snackbarMessage = "All games are already up to date") }
+                }
+                needsAuth -> _effects.tryEmit(LibraryEffect.NavigateToAuth)
             }
-            needsAuth -> _effects.tryEmit(LibraryEffect.NavigateToAuth)
         }
     }
 

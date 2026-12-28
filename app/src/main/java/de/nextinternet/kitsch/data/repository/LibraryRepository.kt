@@ -2,6 +2,9 @@ package de.nextinternet.kitsch.data.repository
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import de.nextinternet.kitsch.core.database.CachedGameUpdateDao
+import de.nextinternet.kitsch.core.database.CachedGameUpdateEntity
 import de.nextinternet.kitsch.core.database.GameDetailDao
 import de.nextinternet.kitsch.core.database.InstalledGameDao
 import de.nextinternet.kitsch.core.network.ItchHttpException
@@ -41,7 +44,14 @@ data class OwnedGamesSnapshot(
 data class AvailableGameUpdate(
     val gameId: Long,
     val upload: GameUpload?,
-    val downloadKeyId: Long?
+    val downloadKeyId: Long?,
+    val checkedAtMillis: Long = System.currentTimeMillis()
+)
+
+internal data class PackageFingerprint(
+    val versionCode: Long,
+    val versionName: String?,
+    val lastUpdateTime: Long
 )
 
 private fun normalizeGameUrl(url: String): String =
@@ -83,6 +93,7 @@ class LibraryRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val apiService: ItchApiService,
     private val installedGameDao: InstalledGameDao,
+    private val cachedGameUpdateDao: CachedGameUpdateDao,
     private val gameDetailDao: GameDetailDao,
     private val gameDetailRepository: GameDetailRepository,
     private val uploadResolver: UploadResolver,
@@ -196,11 +207,49 @@ class LibraryRepository @Inject constructor(
         }.flowOn(Dispatchers.IO)
     }
 
+    fun observeCachedUpdates(): Flow<Map<Long, AvailableGameUpdate>> {
+        return cachedGameUpdateDao.observeAll().map { entities ->
+            val result = LinkedHashMap<Long, AvailableGameUpdate>(entities.size)
+            for (entity in entities) {
+                val live = getPackageFingerprint(entity.packageName)
+                if (!isCachedUpdateStillValidForPackage(entity, live)) continue
+                val upload = entity.uploadJson?.takeIf { it.isNotBlank() }?.let { raw ->
+                    runCatching { json.decodeFromString(GameUpload.serializer(), raw) }.getOrNull()
+                }
+                result[entity.gameId] = AvailableGameUpdate(
+                    gameId = entity.gameId,
+                    upload = upload,
+                    downloadKeyId = entity.downloadKeyId,
+                    checkedAtMillis = entity.checkedAtMillis
+                )
+            }
+            result
+        }.flowOn(Dispatchers.IO)
+    }
+
     suspend fun syncInstalledGames() = withContext(Dispatchers.IO) {
         val all = installedGameDao.getAll()
+        val liveGameIds = HashSet<Long>(all.size)
         for (entity in all) {
-            if (!isPackageInstalled(entity.packageName)) {
+            val live = getPackageFingerprint(entity.packageName)
+            if (live == null) {
                 installedGameDao.deleteByGameId(entity.gameId)
+                cachedGameUpdateDao.deleteByGameId(entity.gameId)
+            } else {
+                liveGameIds.add(entity.gameId)
+                if (!live.versionName.isNullOrBlank() && live.versionName != entity.installedVersion) {
+                    installedGameDao.updateInstalledVersion(entity.gameId, live.versionName)
+                }
+                val cachedUpdate = cachedGameUpdateDao.getByGameId(entity.gameId)
+                if (cachedUpdate != null && !isCachedUpdateStillValidForPackage(cachedUpdate, live)) {
+                    // Package was updated or reinstalled outside Kitsch (e.g., Play Store / F-Droid).
+                    cachedGameUpdateDao.deleteByGameId(entity.gameId)
+                }
+            }
+        }
+        for (cached in cachedGameUpdateDao.getAll()) {
+            if (cached.gameId !in liveGameIds) {
+                cachedGameUpdateDao.deleteByGameId(cached.gameId)
             }
         }
     }
@@ -431,6 +480,7 @@ class LibraryRepository @Inject constructor(
         installed: InstalledGameItem,
         isAuthenticated: Boolean
     ): Result<AvailableGameUpdate?> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
         var uploadsFailure: Throwable? = null
         if (isAuthenticated && installed.gameId > 0L) {
             val downloadKeyId = getCachedDownloadKeyId(installed.gameId)
@@ -444,17 +494,18 @@ class LibraryRepository @Inject constructor(
                     installedUploadId = installed.uploadId,
                     installedBuildId = installed.buildId
                 )
-                return@withContext Result.success(
-                    if (updateUpload != null) {
-                        AvailableGameUpdate(
-                            gameId = installed.gameId,
-                            upload = updateUpload,
-                            downloadKeyId = downloadKeyId
-                        )
-                    } else {
-                        null
-                    }
-                )
+                val available = if (updateUpload != null) {
+                    AvailableGameUpdate(
+                        gameId = installed.gameId,
+                        upload = updateUpload,
+                        downloadKeyId = downloadKeyId,
+                        checkedAtMillis = now
+                    )
+                } else {
+                    null
+                }
+                persistUpdateCheckResult(installed, available)
+                return@withContext Result.success(available)
             }
             uploadsFailure = uploadsResult.exceptionOrNull()
             if ((uploadsFailure as? ItchHttpException)?.shouldAbortBatch == true) {
@@ -469,22 +520,24 @@ class LibraryRepository @Inject constructor(
             return@withContext if (uploadsFailure != null) {
                 Result.failure(uploadsFailure)
             } else {
+                cachedGameUpdateDao.deleteByGameId(installed.gameId)
                 Result.success(null)
             }
         }
         wharfResult.fold(
             onSuccess = { hasUpdate ->
-                Result.success(
-                    if (hasUpdate) {
-                        AvailableGameUpdate(
-                            gameId = installed.gameId,
-                            upload = null,
-                            downloadKeyId = null
-                        )
-                    } else {
-                        null
-                    }
-                )
+                val available = if (hasUpdate) {
+                    AvailableGameUpdate(
+                        gameId = installed.gameId,
+                        upload = null,
+                        downloadKeyId = null,
+                        checkedAtMillis = now
+                    )
+                } else {
+                    null
+                }
+                persistUpdateCheckResult(installed, available)
+                Result.success(available)
             },
             onFailure = { wharfError ->
                 val error = if ((wharfError as? ItchHttpException)?.shouldAbortBatch == true) {
@@ -495,6 +548,51 @@ class LibraryRepository @Inject constructor(
                 Result.failure(error)
             }
         )
+    }
+
+    private suspend fun persistUpdateCheckResult(
+        installed: InstalledGameItem,
+        update: AvailableGameUpdate?
+    ) {
+        if (installed.gameId <= 0L) return
+        if (update == null) {
+            cachedGameUpdateDao.deleteByGameId(installed.gameId)
+            return
+        }
+        val fingerprint = getPackageFingerprint(installed.packageName) ?: return
+        val uploadJson = update.upload?.let {
+            runCatching { json.encodeToString(GameUpload.serializer(), it) }.getOrNull()
+        }
+        cachedGameUpdateDao.upsert(
+            CachedGameUpdateEntity(
+                gameId = installed.gameId,
+                packageName = installed.packageName,
+                uploadJson = uploadJson,
+                downloadKeyId = update.downloadKeyId,
+                checkedAtMillis = update.checkedAtMillis,
+                installedVersionCodeAtCheck = fingerprint.versionCode,
+                installedLastUpdateTimeAtCheck = fingerprint.lastUpdateTime
+            )
+        )
+    }
+
+    private fun getPackageFingerprint(packageName: String): PackageFingerprint? {
+        return try {
+            val info = context.packageManager.getPackageInfo(packageName, 0)
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            PackageFingerprint(
+                versionCode = versionCode,
+                versionName = info.versionName,
+                lastUpdateTime = info.lastUpdateTime
+            )
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
     }
 
     private suspend fun checkWharfUpdateResult(installed: InstalledGameItem): Result<Boolean>? =
@@ -582,5 +680,15 @@ class LibraryRepository @Inject constructor(
 
     companion object {
         const val MAX_COLLECTION_TITLE_LENGTH = 60
+        const val UPDATE_REVERIFY_THRESHOLD_MS = 2L * 60L * 1000L
+
+        internal fun isCachedUpdateStillValidForPackage(
+            cached: CachedGameUpdateEntity,
+            live: PackageFingerprint?
+        ): Boolean {
+            if (live == null) return false
+            return live.versionCode == cached.installedVersionCodeAtCheck &&
+                live.lastUpdateTime == cached.installedLastUpdateTimeAtCheck
+        }
     }
 }

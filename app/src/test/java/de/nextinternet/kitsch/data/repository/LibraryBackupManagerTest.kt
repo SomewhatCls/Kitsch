@@ -40,6 +40,12 @@ class LibraryBackupManagerTest {
             state.value = items.values.toList()
         }
 
+        override suspend fun updateInstalledVersion(gameId: Long, installedVersion: String?) {
+            val current = items[gameId] ?: return
+            items[gameId] = current.copy(installedVersion = installedVersion)
+            state.value = items.values.toList()
+        }
+
         override suspend fun getMissingThemes(): List<InstalledGameEntity> =
             items.values.filter { it.pageThemeJson == null }
     }

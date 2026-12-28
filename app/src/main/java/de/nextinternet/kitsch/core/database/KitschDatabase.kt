@@ -17,20 +17,40 @@ import javax.inject.Singleton
     entities = [
         GameDetailEntity::class,
         InstalledGameEntity::class,
-        DownloadTaskEntity::class
+        DownloadTaskEntity::class,
+        CachedGameUpdateEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class KitschDatabase : RoomDatabase() {
     abstract fun gameDetailDao(): GameDetailDao
     abstract fun installedGameDao(): InstalledGameDao
     abstract fun downloadTaskDao(): DownloadTaskDao
+    abstract fun cachedGameUpdateDao(): CachedGameUpdateDao
 
     companion object {
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE installed_games ADD COLUMN pageThemeJson TEXT")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cached_game_updates (
+                        gameId INTEGER NOT NULL PRIMARY KEY,
+                        packageName TEXT NOT NULL,
+                        uploadJson TEXT,
+                        downloadKeyId INTEGER,
+                        checkedAtMillis INTEGER NOT NULL,
+                        installedVersionCodeAtCheck INTEGER NOT NULL,
+                        installedLastUpdateTimeAtCheck INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
             }
         }
     }
@@ -47,7 +67,7 @@ object DatabaseModule {
             context,
             KitschDatabase::class.java,
             "kitsch_database.db"
-        ).addMigrations(KitschDatabase.MIGRATION_2_3)
+        ).addMigrations(KitschDatabase.MIGRATION_2_3, KitschDatabase.MIGRATION_3_4)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
@@ -59,4 +79,7 @@ object DatabaseModule {
 
     @Provides
     fun provideDownloadTaskDao(db: KitschDatabase): DownloadTaskDao = db.downloadTaskDao()
+
+    @Provides
+    fun provideCachedGameUpdateDao(db: KitschDatabase): CachedGameUpdateDao = db.cachedGameUpdateDao()
 }

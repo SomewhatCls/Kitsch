@@ -143,6 +143,7 @@ data class GameDetail(
     val fetchedAtMillis: Long
 )
 
+@Serializable
 data class GameUpload(
     val id: Long,
     val gameId: Long,

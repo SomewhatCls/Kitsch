@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import de.nextinternet.kitsch.core.database.CachedGameUpdateDao
 import de.nextinternet.kitsch.core.database.DownloadTaskDao
 import de.nextinternet.kitsch.core.database.GameDetailDao
 import de.nextinternet.kitsch.core.database.InstalledGameDao
@@ -28,6 +29,9 @@ class InstallResultReceiver : BroadcastReceiver() {
 
     @Inject
     lateinit var downloadTaskDao: DownloadTaskDao
+
+    @Inject
+    lateinit var cachedGameUpdateDao: CachedGameUpdateDao
 
     @Inject
     lateinit var installEventBus: InstallEventBus
@@ -121,6 +125,9 @@ class InstallResultReceiver : BroadcastReceiver() {
                                         pageThemeJson = cachedThemeJson
                                     )
                                 )
+                            }
+                            if (gameId > 0L) {
+                                cachedGameUpdateDao.deleteByGameId(gameId)
                             }
                             val shouldDeleteApk = runCatching {
                                 userPreferencesStore.currentPreferences().deleteApkAfterInstall
